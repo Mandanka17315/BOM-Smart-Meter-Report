@@ -304,7 +304,7 @@ table.rpt .pct{color:var(--warn);font-weight:600}
   <button class="burger" id="burger" title="Show/hide report list">☰</button>
   <div class="hgroup">
     <h1>Smart Meter All Status Report</h1>
-    <p>Baroda O&amp;M Circle — live data from Google Sheets (Consumer Master · MI Data · Meter Type)</p>
+    <p>Baroda O&amp;M Circle — live data from the report server (Consumer Master · MI Data · Meter Type)</p>
   </div>
 </header>
 <div id="navscrim"></div>
@@ -318,7 +318,7 @@ table.rpt .pct{color:var(--warn);font-weight:600}
       <!-- UPLOAD PANEL -->
       <div class="panel" id="uploadPanel">
         <div class="phead" id="uploadHead">
-          <h2>Load data files manually (only if Google Sheets cannot be reached)</h2>
+          <h2>Load data files manually (only if the report server cannot be reached)</h2>
           <span class="mini" id="uploadMini"></span>
           <span class="chev">▼</span>
         </div>
@@ -360,7 +360,8 @@ table.rpt .pct{color:var(--warn);font-weight:600}
           <button class="btn ghost" id="dl-all-pdf">All reports · PDF</button>
           <button class="btn ghost" id="dl-all-pptx">Division-wise · PowerPoint</button>
           <button class="btn ghost" id="btn-datacheck" title="Reconcile MI Data against the Consumer Master">MI Data check</button>
-          <button class="btn ghost" id="btn-reload" title="Fetch the latest data from the Google Sheets again">&#x21bb; Reload latest data</button>
+          <button class="btn ghost" id="btn-reload" title="Check the server for newer data">&#x21bb; Reload latest data</button>
+          <a class="btn ghost" href="admin.html" style="text-decoration:none" title="Upload Consumer Master / MI Data / Meter Type (login needed)">&#x2191; Upload data</a>
           <button class="btn ghost" id="dl-sitedata" style="display:none">Export Site Data</button>
           <button class="btn ghost" id="dl-bundle" title="Export a compact bundle for publishing the online Report Viewer">Export Report Bundle (for web)</button>
         </div>
@@ -852,7 +853,7 @@ function scopeSub8(f){
   return b.join(' · ');
 }
 const R8_TITLE='Smart Meter Requirement (Pending) — Sub-division, Category & Meter Type wise';
-const R8_NOFILE='Meter Type data could not be loaded. Check that the Meter Type Google Sheet is shared as “Anyone with the link — Viewer”, then click <b>Reload latest data</b>.';
+const R8_NOFILE='Meter Type data is not on the report server yet. Upload the Meter Type file from <b>Upload data</b>, then click <b>Reload latest data</b>.';
 
 /* ================= NAV + VIEW ================= */
 const VIEWS=[
@@ -969,7 +970,7 @@ function groupedCatHTML(title,sub,data,from,to){
   h+='</tbody></table></div>';return h;
 }
 function r1html(f,from,to){return groupedCatHTML('Sub-division wise & Category wise — Consumers vs Smart Meters Installed',scopeSub(f),buildR1(S.recs,f.div,from,to),from,to);}
-function r4html(f,from,to){if(S.noLoad)return reportHeading('LTMD > 10 KW & NRGP+EVCS > 10 KW — Sub-division wise',scopeSub(f))+'<div class="empty"><b>CONTRACT_LOAD column is missing in the Consumer Master Google Sheet.</b><br>Add the CONTRACT_LOAD column back to the sheet to see this report.</div>';const d=buildR4(S.recs,f.div,from,to);if(d.rows.every(r=>r.cells.Total.tot===0))return reportHeading('LTMD > 10 KW & NRGP+EVCS > 10 KW — Sub-division wise',scopeSub(f)+' · Contract Load > 10 KW')+'<div class="empty">No connections with contract load > 10 KW in this scope.</div>';return groupedCatHTML('LTMD > 10 KW & NRGP+EVCS > 10 KW — Sub-division wise',scopeSub(f)+' · Contract Load > 10 KW',d,from,to);}
+function r4html(f,from,to){if(S.noLoad)return reportHeading('LTMD > 10 KW & NRGP+EVCS > 10 KW — Sub-division wise',scopeSub(f))+'<div class="empty"><b>CONTRACT_LOAD column is missing in the uploaded Consumer Master.</b><br>Upload a Consumer Master that has the CONTRACT_LOAD column to see this report.</div>';const d=buildR4(S.recs,f.div,from,to);if(d.rows.every(r=>r.cells.Total.tot===0))return reportHeading('LTMD > 10 KW & NRGP+EVCS > 10 KW — Sub-division wise',scopeSub(f)+' · Contract Load > 10 KW')+'<div class="empty">No connections with contract load > 10 KW in this scope.</div>';return groupedCatHTML('LTMD > 10 KW & NRGP+EVCS > 10 KW — Sub-division wise',scopeSub(f)+' · Contract Load > 10 KW',d,from,to);}
 
 function faultyCol(c,dated){return`<th class="grp" colspan="${dated?5:4}">${c}</th>`;}
 function faultySubh(dated){return'<th>Faulty Nos</th><th>Replaced<br>(Total)</th>'+(dated?'<th class="inper">Replaced in<br>Selected Period</th>':'')+'<th>Pending</th><th>% Pending</th>';}
@@ -1053,7 +1054,7 @@ function r7html(f,from,to){
 function r8html(f){
   let h=reportHeading(R8_TITLE,scopeSub8(f));
   if(!S.mtLoaded)return h+'<div class="empty">'+R8_NOFILE+'</div>';
-  if(S.noLoad&&r8Gt10(f))return h+'<div class="empty"><b>CONTRACT_LOAD column is missing in the Consumer Master Google Sheet.</b><br>Add the CONTRACT_LOAD column back to the sheet to see this report.</div>';
+  if(S.noLoad&&r8Gt10(f))return h+'<div class="empty"><b>CONTRACT_LOAD column is missing in the uploaded Consumer Master.</b><br>Upload a Consumer Master that has the CONTRACT_LOAD column to see this report.</div>';
   const d=buildR8(S.recs,f.div,r8Cats(f),r8Mts(f),r8Gt10(f),r8Faulty(f));
   h+='<div class="note">Pending = consumers in Consumer Master that are <b>not</b> present in MI Data. Meter type is looked up by Consumer No from the Meter Type file. Leave Category / Type of Meter unselected to include all.'+(r8Gt10(f)?' <b>Contract Load option:</b> only LTMD and NRGP+EVCS connections with contract load &gt; 10 KW are counted.':'')+(r8Faulty(f)?' <b>Meter Status option:</b> only consumers with a faulty meter (METER_STATUS = F) are counted.':'')+'</div>';
   const na=S.recs.filter(r=>!r.replaced&&r.mtype===MT_NA&&(f.div==='ALL'||eqDiv(r.div,f.div))&&r8Cats(f).includes(r.cat)&&(!r8Gt10(f)||r.load>10)&&(!r8Faulty(f)||r.ms==='F')).length;
@@ -1838,20 +1839,28 @@ function applySiteData(P){
   S.built=true;
 }
 
-/* ===== GOOGLE SHEETS MODE =====
-   The page reads the three Google Sheets directly every time it opens, so the website never
-   needs re-uploading - just update the sheets. Each sheet must be shared as
-   "Anyone with the link - Viewer" and published (File > Share > Publish to web).
-   To use a different sheet, paste its id and gid below
-   (both are in the sheet's address: /spreadsheets/d/<id>/edit#gid=<gid>).
-
-   All downloading and number-crunching runs in a background worker, so the page never
-   freezes, and only a compact copy of the data (not every sheet row) is kept in memory. */
+/* ===== REPORT SERVER MODE (Supabase) =====
+   The data lives on the report server. Upload new files from admin.html
+   (Consumer Master monthly, BOM MI Data daily, Meter Type when it changes).
+   On opening, the page asks the server which version of each file is current and
+   downloads a file only when it has changed — otherwise it uses the copy saved on
+   this device, so the reports open in seconds.
+   All downloading and number-crunching runs in a background worker. */
+const SB={url:'https://pdlvmsgfiyllyjtdyecx.supabase.co',
+          key:'sb_publishable_0AdFKF7t4h36qjcPR7Pp6A_gipnl0B6',
+          bucket:'smartmeter'};
 const SHEETS={
-  cm:{label:'Consumer Master', id:'10743lOZS2ZNIJCG6s9DTVwp5MpTgjMoWEQZjTi-ckPs', gid:'2091403989', required:true},
-  mi:{label:'MI Data',         id:'1OqZMEIF0r0KHWIrOOu0fCSuKtTukdLO4h6ysFmXz-9s', gid:'2025670057', required:true},
-  mt:{label:'Meter Type',      id:'1dfBhCEW3AXRAY8_j5rds7qRVmng7ic55Zd63Vdkfuxo', gid:'1284559740', required:false}
+  cm:{label:'Consumer Master', required:true},
+  mi:{label:'MI Data',         required:true},
+  mt:{label:'Meter Type',      required:false}
 };
+S.serverVers=null;
+async function serverVersions(){
+  const r=await fetch(SB.url+'/rest/v1/data_versions?select=kind,version,path,file_name,rows,uploaded_at',
+                      {headers:{apikey:SB.key},cache:'no-store'});
+  if(!r.ok)throw new Error('HTTP '+r.status+' '+(await r.text()).slice(0,160));
+  const out={};(await r.json()).forEach(v=>out[v.kind]=v);return out;
+}
 
 /* ---------- code that runs inside the worker ---------- */
 function W_main(){
@@ -1900,26 +1909,35 @@ function W_main(){
   }
   const findCol=(T,cands)=>{for(let k=0;k<T.hdr.length;k++){const h=norm(T.hdr[k]).toLowerCase();if(cands.includes(h))return k;}return -1;};
 
-  async function fetchText(k,cfg){
-    const urls=[
-      `https://docs.google.com/spreadsheets/d/${cfg.id}/pub?gid=${cfg.gid}&single=true&output=csv`,
-      `https://docs.google.com/spreadsheets/d/${cfg.id}/export?format=csv&gid=${cfg.gid}`,
-      `https://docs.google.com/spreadsheets/d/${cfg.id}/gviz/tq?tqx=out:csv&gid=${cfg.gid}`
-    ];
-    const tried=[];
-    for(const u of urls){
-      try{
-        const res=await fetch(u,{cache:'no-store',redirect:'follow'});
-        if(!res.ok)throw new Error('HTTP '+res.status);
-        const rd=res.body.getReader();const dec=new TextDecoder('utf-8');const parts=[];let got=0,last=0;
-        for(;;){const{done,value}=await rd.read();if(done)break;got+=value.length;parts.push(dec.decode(value,{stream:true}));
-          if(got-last>262144){last=got;postMessage({type:'progress',k,msg:(got/1048576).toFixed(1)+' MB downloaded'});}}
-        parts.push(dec.decode());const text=parts.join('');
-        if(/^\s*<(!doctype|html)/i.test(text.slice(0,200)))throw new Error('NOT_SHARED');
-        return text;
-      }catch(e){tried.push(u.split('/').slice(-1)[0].split('?')[0]+': '+(e&&e.message||e));}
+  /* small IndexedDB cache: one compressed file per data kind */
+  function idb(){return new Promise((res,rej)=>{const q=indexedDB.open('smartmeter-cache',1);
+    q.onupgradeneeded=()=>q.result.createObjectStore('files');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});}
+  async function idbGet(k){const db=await idb();return new Promise((res,rej)=>{const t=db.transaction('files','readonly').objectStore('files').get(k);t.onsuccess=()=>{res(t.result);db.close();};t.onerror=()=>{rej(t.error);db.close();};});}
+  async function idbPut(k,v){const db=await idb();return new Promise((res,rej)=>{const tx=db.transaction('files','readwrite');tx.objectStore('files').put(v,k);tx.oncomplete=()=>{res();db.close();};tx.onerror=()=>{rej(tx.error);db.close();};});}
+  async function gunzip(buf){
+    const u=new Uint8Array(buf);
+    if(u[0]===0x1f&&u[1]===0x8b){
+      if(typeof DecompressionStream!=='function')throw new Error('This browser is too old to open the data — update Chrome / Edge');
+      return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     }
-    const err=new Error(tried.join(' | '));err.tried=tried;throw err;
+    return new TextDecoder('utf-8').decode(u);
+  }
+  async function fetchText(k,cfg){
+    let c=null;try{c=await idbGet(k);}catch(_e){}
+    if(c&&c.buf&&(cfg.cacheOnly||(cfg.ver&&String(c.ver)===String(cfg.ver)))){
+      postMessage({type:'progress',k,msg:cfg.cacheOnly?'saved copy on this device (server not reachable)':'unchanged — using copy on this device'});
+      return await gunzip(c.buf);
+    }
+    if(cfg.cacheOnly||!cfg.url)throw new Error(cfg.cacheOnly?'server not reachable and no saved copy':'not uploaded yet');
+    const res=await fetch(cfg.url);
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const total=+res.headers.get('content-length')||0;
+    const rd=res.body.getReader();const parts=[];let got=0,last=0;
+    for(;;){const{done,value}=await rd.read();if(done)break;parts.push(value);got+=value.length;
+      if(got-last>262144){last=got;postMessage({type:'progress',k,msg:(got/1048576).toFixed(1)+(total?' of '+(total/1048576).toFixed(1):'')+' MB downloaded'});}}
+    const buf=new Uint8Array(got);let o=0;for(const p of parts){buf.set(p,o);o+=p.length;}
+    try{await idbPut(k,{ver:cfg.ver,buf:buf.buffer});}catch(_e){}
+    return await gunzip(buf.buffer);
   }
 
   onmessage=async ev=>{
@@ -2027,7 +2045,7 @@ function loadFromSheets(){
   if(_sheetsLoading)return;_sheetsLoading=true;
   const ov=document.createElement('div');
   ov.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(255,255,255,.94);display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;font:600 15px system-ui,sans-serif;color:#1f3a5f;text-align:center;padding:20px';
-  const lines={};let head='Loading latest data from Google Sheets…';
+  const lines={};let head='Loading latest data from the report server…';
   const paint=()=>{ov.innerHTML='<div class="spin" style="margin-bottom:6px"></div><div>'+head+'</div>'+
       Object.keys(SHEETS).map(k=>`<div style="font-weight:500;font-size:13px;color:#4a5b6b">${SHEETS[k].label}: ${lines[k]||'waiting…'}</div>`).join('');};
   paint();document.body.appendChild(ov);
@@ -2035,14 +2053,29 @@ function loadFromSheets(){
   const showFail=errs=>{
     const missing=Object.keys(SHEETS).filter(k=>SHEETS[k].required&&errs[k]!==undefined);
     const list=missing.length?missing:Object.keys(SHEETS).filter(k=>SHEETS[k].required);
-    const why=list.map(k=>'<br>• <b>'+SHEETS[k].label+'</b>'+(/NOT_SHARED/.test(errs[k]||'')?' — sheet is not shared publicly':' — could not be reached')+'<span style="color:#888;font-size:11px"> ['+(errs[k]||'empty sheet')+']</span>').join('');
+    const why=list.map(k=>'<br>• <b>'+SHEETS[k].label+'</b>'+(/not uploaded/.test(errs[k]||'')?' — not uploaded yet (use Upload data)':' — could not be loaded')+'<span style="color:#888;font-size:11px"> ['+(errs[k]||'empty sheet')+']</span>').join('');
     const p=$('uploadPanel');p.style.display='';p.classList.remove('collapsed');
     let note=$('sheetsErr');
     if(!note){note=document.createElement('div');note.id='sheetsErr';note.className='note';note.style.cssText='background:#fdf3f0;border-color:#e8c4bc;margin:0 0 12px';p.querySelector('.pbody').prepend(note);}
-    note.innerHTML='<b>Could not load from Google Sheets:</b> '+why+
-      '<br><br>Open this page from the website link (not from a file on the phone). Check that each sheet is published: <b>File → Share → Publish to web</b> → <b>Entire document</b> → <b>Publish</b>. Then reload this page. Or choose the Excel files below and click <b>Generate reports</b>.';
+    note.innerHTML='<b>Could not load data from the report server:</b> '+why+
+      '<br><br>Check the internet connection and reload this page. If the data has not been uploaded yet, upload it from <a href="admin.html">admin.html</a>. Or choose the Excel files below and click <b>Generate reports</b>.';
   };
   let w,url;
+  const start=async()=>{
+    let V=null;
+    try{V=await serverVersions();}catch(e){console.warn('Version check failed',e);}
+    S.serverVers=V;
+    const cfg={};
+    for(const k of Object.keys(SHEETS)){
+      const v=V&&V[k];
+      if(V&&!v){if(SHEETS[k].required)cfg[k]={label:SHEETS[k].label,required:true,url:null,ver:null};continue;}
+      cfg[k]=v?{label:SHEETS[k].label,required:SHEETS[k].required,ver:v.version,
+                url:SB.url+'/storage/v1/object/public/'+SB.bucket+'/'+v.path}
+              :{label:SHEETS[k].label,required:SHEETS[k].required,cacheOnly:true};
+    }
+    if(!V){head='Report server not reachable — trying the copy saved on this device…';paint();}
+    return cfg;
+  };
   try{
     const src='('+W_main.toString()+')();';
     url=URL.createObjectURL(new Blob([src],{type:'application/javascript'}));
@@ -2066,22 +2099,25 @@ function loadFromSheets(){
       $('cm-count').style.display='inline-block';$('cm-count').textContent=S.recs.length.toLocaleString('en-IN')+' consumers';
       $('mi-count').style.display='inline-block';$('mi-count').textContent=S.miSet.size.toLocaleString('en-IN')+' in MI Data';
       buildNav();if(!VIEWS.some(v=>v.id===activeView))activeView='r1';renderNav();renderView();
-      stampAsOf(new Date().toISOString());
+      stampAsOf(S.serverVers);
     }catch(e){console.error(e);showFail({cm:'Build error: '+(e&&e.message||e)});}
     finally{finish();}
   };
-  w.postMessage({sheets:SHEETS,sdnDiv:SDN_DIV,vDiv:Object.fromEntries(Object.entries(VILLAGE_REF).map(([k,v])=>[k,v.div||''])),
-    fDiv:Object.fromEntries(Object.entries(FEEDER_REF).map(([k,v])=>[k,v.div||''])),unk:UNK,mtNA:MT_NA});
+  start().then(cfg=>w.postMessage({sheets:cfg,sdnDiv:SDN_DIV,vDiv:Object.fromEntries(Object.entries(VILLAGE_REF).map(([k,v])=>[k,v.div||''])),
+    fDiv:Object.fromEntries(Object.entries(FEEDER_REF).map(([k,v])=>[k,v.div||''])),unk:UNK,mtNA:MT_NA}));
 }
 if($('dl-bundle'))$('dl-bundle').style.display='none';
 if($('btn-reload'))$('btn-reload').onclick=loadFromSheets;
 loadFromSheets();
 
-function stampAsOf(iso){
-  const bar=document.querySelector('.dlall');if(!bar||!iso)return;
+function stampAsOf(V){
+  const bar=document.querySelector('.dlall');if(!bar)return;
   const old=bar.querySelector('.asof');if(old)old.remove();
   const as=document.createElement('div');as.className='asof';
-  const d=new Date(iso);as.textContent='Data loaded '+d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  const f=iso=>{const d=new Date(iso);return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});};
+  if(V){const p=[];if(V.cm)p.push('Consumer Master '+f(V.cm.uploaded_at));if(V.mi)p.push('MI Data '+f(V.mi.uploaded_at));if(V.mt)p.push('Meter Type '+f(V.mt.uploaded_at));
+    as.textContent='Data as of: '+p.join(' · ');}
+  else as.textContent='Offline — showing the copy saved on this device';
   bar.insertBefore(as,bar.firstChild);
 }
 </script>

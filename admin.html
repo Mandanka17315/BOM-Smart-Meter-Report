@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Smart Meter Data Upload</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
+<style>
+:root{
+  --ink:#1a2733; --ink-soft:#4a5b6b; --line:#d9e0e6; --line-soft:#eaeef1;
+  --bg:#eef1f4; --panel:#ffffff; --brand:#0f5a8c; --brand-dk:#0a4066;
+  --accent:#c47a00; --ok:#1a7a4c; --warn:#b23a2f; --chip:#eef4f8;
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font-family:"Segoe UI",Roboto,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.45}
+header.app{background:linear-gradient(180deg,var(--brand),var(--brand-dk));color:#fff;padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header.app h1{margin:0;font-size:17px;font-weight:650;letter-spacing:.2px}
+header.app p{margin:2px 0 0;font-size:11.5px;opacity:.85}
+header.app .sp{flex:1}
+header.app a,header.app button{color:#fff;background:rgba(255,255,255,.14);border:0;border-radius:6px;padding:6px 12px;font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
+header.app a:hover,header.app button:hover{background:rgba(255,255,255,.25)}
+main{max-width:1100px;margin:0 auto;padding:18px 16px 50px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px;padding:16px}
+.panel h2{margin:0 0 10px;font-size:15px;font-weight:650;color:var(--brand-dk)}
+.muted{color:var(--ink-soft);font-size:12.5px}
+.login{max-width:380px;margin:40px auto}
+.login label{display:block;font-size:12.5px;font-weight:600;color:var(--ink-soft);margin:10px 0 4px}
+.login input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;font:inherit}
+.btn{border:1px solid var(--brand);background:#fff;color:var(--brand);border-radius:6px;padding:8px 16px;font:inherit;font-weight:600;cursor:pointer}
+.btn.primary{background:var(--brand);color:#fff}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.login .btn{width:100%;margin-top:14px;padding:10px}
+.err{color:var(--warn);font-size:13px;margin-top:10px;min-height:1em}
+table.st{width:100%;border-collapse:collapse;font-size:13px}
+table.st th,table.st td{border-bottom:1px solid var(--line-soft);padding:7px 8px;text-align:left;vertical-align:top}
+table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weight:600;text-transform:uppercase}
+.tablescroll{overflow-x:auto}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+@media(max-width:900px){.cards{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:9px}
+.card h3{margin:0;font-size:14.5px;color:var(--brand-dk)}
+.card .freq{display:inline-block;font-size:11px;font-weight:600;background:var(--chip);color:var(--brand);border-radius:10px;padding:1px 8px;margin-left:6px;vertical-align:1px}
+.card input[type=file]{font-size:12.5px;width:100%}
+.card .modes{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
+.card .modes label{display:flex;gap:6px;align-items:flex-start;cursor:pointer}
+.card .log{font-size:12.5px;background:#f6f8fa;border:1px solid var(--line-soft);border-radius:6px;padding:8px;min-height:38px;white-space:pre-wrap;word-break:break-word}
+.card .log.ok{background:#f2faf6;border-color:#bfe3cf}
+.card .log.bad{background:#fdf3f0;border-color:#e8c4bc}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid #b9cbd9;border-top-color:var(--brand);border-radius:50%;animation:r .8s linear infinite;vertical-align:-1px;margin-right:6px}
+@keyframes r{to{transform:rotate(360deg)}}
+.hide{display:none!important}
+.credit{text-align:center;color:var(--ink-soft);font-size:12px;margin-top:24px}
+</style>
+</head>
+<body>
+<header class="app">
+  <div>
+    <h1>Smart Meter Data Upload</h1>
+    <p>Baroda O&amp;M Circle — Consumer Master (monthly) · BOM MI Data (daily) · Meter Type</p>
+  </div>
+  <span class="sp"></span>
+  <a href="./">Open reports</a>
+  <button id="logout" class="hide">Log out</button>
+</header>
+
+<main>
+  <!-- LOGIN -->
+  <div class="panel login hide" id="loginBox">
+    <h2>Log in to upload data</h2>
+    <div class="muted">Only uploaders listed in the database can upload. Anyone can view the reports without logging in.</div>
+    <form id="loginForm">
+      <label for="em">E-mail</label>
+      <input id="em" type="email" autocomplete="username" required>
+      <label for="pw">Password</label>
+      <input id="pw" type="password" autocomplete="current-password" required>
+      <button class="btn primary" type="submit" id="loginBtn">Log in</button>
+    </form>
+    <div class="err" id="loginErr"></div>
+  </div>
+
+  <!-- UPLOADER -->
+  <div id="app" class="hide">
+    <div class="panel">
+      <h2>Data on the server now</h2>
+      <div class="tablescroll"><table class="st" id="statusTbl"><thead><tr><th>Data</th><th>File</th><th>Rows</th><th>Size</th><th>Uploaded</th></tr></thead><tbody></tbody></table></div>
+      <div class="err" id="notAdmin"></div>
+    </div>
+
+    <div class="cards">
+      <div class="card" data-kind="cm">
+        <h3>Consumer Master<span class="freq">Monthly</span></h3>
+        <div class="muted">Full consumer list (.xlsx). Replaces the previous month's master.</div>
+        <input type="file" accept=".xlsx,.xls,.csv">
+        <button class="btn primary go" disabled>Upload Consumer Master</button>
+        <div class="log"></div>
+      </div>
+      <div class="card" data-kind="mi">
+        <h3>BOM MI Data<span class="freq">Daily</span></h3>
+        <div class="muted">Smart meter installation data. A consumer present here = meter replaced.</div>
+        <input type="file" accept=".xlsx,.xls,.csv">
+        <div class="modes">
+          <label><input type="radio" name="mimode" value="replace" checked> <span><b>Full file</b> — replaces all MI data (use when the file has every installation to date)</span></label>
+          <label><input type="radio" name="mimode" value="add"> <span><b>Only new rows</b> — adds to the MI data already on the server</span></label>
+        </div>
+        <button class="btn primary go" disabled>Upload MI Data</button>
+        <div class="log"></div>
+      </div>
+      <div class="card" data-kind="mt">
+        <h3>Meter Type<span class="freq">When changed</span></h3>
+        <div class="muted">Consumer No → 1 Ph / 3 Ph / CT Operation. Used by the SM Requirement tab.</div>
+        <input type="file" accept=".xlsx,.xls,.csv">
+        <button class="btn primary go" disabled>Upload Meter Type</button>
+        <div class="log"></div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h2>Recent uploads</h2>
+      <div class="tablescroll"><table class="st" id="histTbl"><thead><tr><th>When</th><th>Data</th><th>File</th><th>Rows</th><th>By</th></tr></thead><tbody></tbody></table></div>
+    </div>
+  </div>
+  <div class="credit">Prepared by <b>A H Mandanka</b> · Junior Engineer · Baroda O&amp;M Circle Office</div>
+</main>
+
+<script>
+/* ===== Supabase project ===== */
+const SB_URL='https://pdlvmsgfiyllyjtdyecx.supabase.co';
+const SB_KEY='sb_publishable_0AdFKF7t4h36qjcPR7Pp6A_gipnl0B6';
+const BUCKET='smartmeter';
+const XLSX_URL='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+const KEEP_OLD=2;   // previous versions kept on the server as a backup
+
+const $=id=>document.getElementById(id);
+const LABEL={cm:'Consumer Master',mi:'BOM MI Data',mt:'Meter Type'};
+const nf=n=>(n||0).toLocaleString('en-IN');
+const when=iso=>{if(!iso)return'';const d=new Date(iso);return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});};
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+const sb=supabase.createClient(SB_URL,SB_KEY,{auth:{persistSession:true,autoRefreshToken:true}});
+let IS_ADMIN=false;
+
+/* ---------- login ---------- */
+async function showState(){
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session){$('loginBox').classList.remove('hide');$('app').classList.add('hide');$('logout').classList.add('hide');return;}
+  $('loginBox').classList.add('hide');$('app').classList.remove('hide');$('logout').classList.remove('hide');
+  const {data,error}=await sb.rpc('is_admin');
+  IS_ADMIN=!error&&data===true;
+  $('notAdmin').textContent=IS_ADMIN?'':(error?'Could not check upload permission: '+error.message+' (has the setup SQL been run?)'
+      :'This login ('+session.user.email+') is not in the uploaders list, so uploads are blocked. Add it to the admins table in Supabase.');
+  refreshFiles();
+  await Promise.all([loadStatus(),loadHistory()]);
+}
+$('loginForm').addEventListener('submit',async e=>{
+  e.preventDefault();$('loginErr').textContent='';$('loginBtn').disabled=true;
+  const {error}=await sb.auth.signInWithPassword({email:$('em').value.trim(),password:$('pw').value});
+  $('loginBtn').disabled=false;
+  if(error){$('loginErr').textContent=error.message==='Invalid login credentials'?'Wrong e-mail or password.':error.message;return;}
+  showState();
+});
+$('logout').onclick=async()=>{await sb.auth.signOut();showState();};
+
+/* ---------- status + history ---------- */
+let VERS={};
+async function loadStatus(){
+  const {data,error}=await sb.from('data_versions').select('*');
+  const tb=$('statusTbl').tBodies[0];
+  if(error){tb.innerHTML=`<tr><td colspan="5" class="err">${esc(error.message)}</td></tr>`;return;}
+  VERS={};(data||[]).forEach(r=>VERS[r.kind]=r);
+  tb.innerHTML=['cm','mi','mt'].map(k=>{const r=VERS[k];
+    return r?`<tr><td><b>${LABEL[k]}</b></td><td>${esc(r.file_name)}</td><td>${nf(r.rows)}</td><td>${(r.size_bytes/1048576).toFixed(1)} MB</td><td>${when(r.uploaded_at)}</td></tr>`
+            :`<tr><td><b>${LABEL[k]}</b></td><td colspan="4" class="muted">not uploaded yet</td></tr>`;}).join('');
+}
+async function loadHistory(){
+  const {data,error}=await sb.from('upload_log').select('*').order('uploaded_at',{ascending:false}).limit(15);
+  const tb=$('histTbl').tBodies[0];
+  if(error){tb.innerHTML=`<tr><td colspan="5" class="muted">${esc(error.message)}</td></tr>`;return;}
+  tb.innerHTML=(data||[]).map(r=>`<tr><td>${when(r.uploaded_at)}</td><td>${LABEL[r.kind]||r.kind}${r.mode==='add'?' (new rows added)':''}</td><td>${esc(r.file_name)}</td><td>${nf(r.rows)}</td><td>${esc(r.uploaded_by||'')}</td></tr>`).join('')
+    ||'<tr><td colspan="5" class="muted">No uploads yet</td></tr>';
+}
+
+/* ---------- background Excel reader ----------
+   Reads the workbook in a worker so the page never freezes, keeps only the columns the
+   reports use, and returns a gzip-compressed CSV (a 6 lakh row master becomes a few MB). */
+function WORKER(){
+  const norm=v=>v==null?'':String(v).trim();
+  const MON3=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+  const validDMY=(dt,d,mo,y)=>dt.getDate()===d&&dt.getMonth()===mo-1&&dt.getFullYear()===y;
+  const ymd=(y,m,d)=>y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');
+  function serialYMD(n){if(!(n>0&&n<60000))return'';const u=new Date(Math.round((n-25569)*86400000));return ymd(u.getUTCFullYear(),u.getUTCMonth()+1,u.getUTCDate());}
+  const DC=new Map();
+  function dateText(v){
+    if(v==null||v==='')return'';
+    if(typeof v==='number')return serialYMD(v);
+    const s=String(v).trim();if(!s)return'';
+    let r=DC.get(s);if(r!==undefined)return r;r='';
+    const t=s.replace(/[ T]\d{1,2}:\d{2}.*$/,'');let m,dt=null;
+    if((m=t.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/))){dt=new Date(+m[1],+m[2]-1,+m[3]);if(!validDMY(dt,+m[3],+m[2],+m[1]))dt=null;}
+    else if((m=t.match(/^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/))){let y=+m[3];if(y<100)y+=2000;dt=new Date(y,+m[2]-1,+m[1]);if(!validDMY(dt,+m[1],+m[2],y))dt=null;}
+    else if((m=t.match(/^(\d{1,2})[-\/ ]([A-Za-z]{3})[A-Za-z]*[-\/ ,]*(\d{2,4})$/))){const mi=MON3.indexOf(m[2].toLowerCase());if(mi>=0){let y=+m[3];if(y<100)y+=2000;dt=new Date(y,mi,+m[1]);if(!validDMY(dt,+m[1],mi+1,y))dt=null;}}
+    else if(/^\d{5}(\.\d+)?$/.test(t)){r=serialYMD(+t);DC.set(s,r);return r;}
+    else{const p=Date.parse(t);if(!isNaN(p)){const u=new Date(p);dt=new Date(u.getFullYear(),u.getMonth(),u.getDate());}}
+    if(dt&&!isNaN(dt))r=ymd(dt.getFullYear(),dt.getMonth()+1,dt.getDate());
+    DC.set(s,r);return r;
+  }
+  const cell=v=>{if(v==null)return'';if(typeof v==='number')return Number.isInteger(v)?String(v):String(+v.toFixed(6));return String(v).trim();};
+  const csv=s=>/[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+
+  /* Columns per data file: out = header written to the server file, c = accepted headings */
+  const SPEC={
+    cm:[{out:'CONSUMER_NO',c:['consumer_no','consumer number','consumer no','consumerno'],req:true},
+        {out:'DIVISION_NAME',c:['division_name','division']},
+        {out:'SUBDIV_NAME',c:['subdiv_name','sub division','subdivision','sub_division','subdivision name'],req:true},
+        {out:'TARRIF',c:['tarrif','tariff'],req:true},
+        {out:'METER_STATUS',c:['meter_status','meter status']},
+        {out:'FEEDER_CODE',c:['feeder_code','feeder code']},
+        {out:'Village Code',c:['village code','village_code','villagecode']},
+        {out:'CONTRACT_LOAD',c:['contract_load','contract load']}],
+    mi:[{out:'Consumer Number',c:['consumer number','consumer_no','consumer no','consumerno'],req:true},
+        {out:'Survey Date',c:['survey date','survey_date','surveydate','date of survey'],date:true}],
+    mt:[{out:'CONSUMER_NO',c:['consumer_no','consumer number','consumer no','consumerno'],req:true},
+        {out:'Meter Type',c:['meter type','meter_type','metertype','type of meter'],req:true}]
+  };
+  const hnorm=h=>norm(h).toLowerCase().replace(/\s+/g,' ');
+
+  function pickSheet(wb,spec){
+    const key=spec[0].c;
+    for(const name of wb.SheetNames){
+      const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:true,blankrows:false});
+      for(let i=0;i<Math.min(15,rows.length);i++){
+        if((rows[i]||[]).some(h=>key.includes(hnorm(h))))return {name,rows,hdrRow:i};
+      }
+    }
+    return null;
+  }
+
+  async function gzip(text){
+    return await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+  }
+  async function gunzipText(buf){
+    const u=new Uint8Array(buf);
+    if(u[0]===0x1f&&u[1]===0x8b)return await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    return new TextDecoder().decode(u);
+  }
+
+  onmessage=async ev=>{
+    const {kind,buf,name,mode,existing,xlsxUrl}=ev.data;
+    const say=msg=>postMessage({type:'progress',msg});
+    try{
+      if(typeof XLSX==='undefined')importScripts(xlsxUrl);
+      const spec=SPEC[kind];
+      say('Reading '+name+' …');
+      const wb=XLSX.read(new Uint8Array(buf),{type:'array',cellFormula:false,cellHTML:false,cellText:false,cellStyles:false});
+      say('Finding columns …');
+      const S=pickSheet(wb,spec);
+      if(!S)throw new Error('No sheet has a "'+spec[0].c[0].toUpperCase()+'" column heading in its first rows.');
+      const hdr=S.rows[S.hdrRow].map(hnorm);
+      const idx=spec.map(f=>{for(let k=0;k<hdr.length;k++)if(f.c.includes(hdr[k]))return k;return -1;});
+      const missingReq=spec.filter((f,i)=>f.req&&idx[i]<0).map(f=>f.out);
+      if(missingReq.length)throw new Error('Column not found: '+missingReq.join(', ')+'. Headings in the file: '+S.rows[S.hdrRow].filter(Boolean).join(', '));
+      const use=spec.map((f,i)=>({f,i:idx[i]})).filter(x=>x.i>=0);
+      const found={};use.forEach(x=>found[x.f.out]=S.rows[S.hdrRow][x.i]);
+      const notFound=spec.filter((f,i)=>idx[i]<0).map(f=>f.out);
+      const body=S.rows.slice(S.hdrRow+1);S.rows=null;
+      say('Preparing '+body.length.toLocaleString('en-IN')+' rows …');
+
+      let lines=[],rows=0,blank=0,noDate=0;const distinct=new Set();
+      if(kind==='mi'&&mode==='add'){
+        /* merge new rows into the MI data already on the server (first survey date wins) */
+        const map=new Map();let before=0;
+        if(existing){
+          const t=await gunzipText(existing);const L=t.split(/\r?\n/);
+          for(let i=1;i<L.length;i++){if(!L[i])continue;const p=L[i].split(',');const c=p[0].replace(/^"|"$/g,'');if(!c)continue;
+            const d=p[1]||'';if(!map.has(c)||(!map.get(c)&&d))map.set(c,d);}
+          before=map.size;
+        }
+        const ci=use[0].i,di=use[1]?use[1].i:-1;let added=0,dated=0;
+        for(const r of body){const c=cell(r[ci]);if(!c){blank++;continue;}const d=di>=0?dateText(r[di]):'';if(!d)noDate++;
+          if(!map.has(c)){map.set(c,d);added++;}else if(!map.get(c)&&d){map.set(c,d);dated++;}}
+        lines.push('Consumer Number,Survey Date');
+        for(const [c,d] of map)lines.push(csv(c)+','+d);
+        rows=map.size;
+        var extra={mode:'add',before,added,datesFilled:dated,newFileRows:body.length};
+      }else{
+        lines.push(use.map(x=>csv(x.f.out)).join(','));
+        for(const r of body){
+          const vals=use.map(x=>x.f.date?dateText(r[x.i]):cell(r[x.i]));
+          if(!vals[0]){if(vals.every(v=>!v))continue;blank++;}
+          else distinct.add(vals[0]);
+          if(kind==='mi'&&vals[0]&&use[1]&&!vals[1])noDate++;
+          lines.push(vals.map(csv).join(','));rows++;
+        }
+        var extra={mode:'replace'};
+      }
+      say('Compressing …');
+      const text=lines.join('\n');lines=null;
+      const blob=await gzip(text);
+      postMessage({type:'done',blob,stats:Object.assign({rows,blank,distinct:distinct.size||undefined,noDate:kind==='mi'?noDate:undefined,
+        sheet:S.name,found,notFound,textMB:+(text.length/1048576).toFixed(1)},extra)});
+    }catch(e){postMessage({type:'fail',msg:String(e&&e.message||e)});}
+  };
+}
+function runWorker(msg,onProgress){
+  return new Promise((res,rej)=>{
+    const url=URL.createObjectURL(new Blob(['('+WORKER.toString()+')();'],{type:'application/javascript'}));
+    const w=new Worker(url);
+    const end=()=>{try{w.terminate();}catch(_){}URL.revokeObjectURL(url);};
+    w.onerror=e=>{end();rej(new Error(e.message||'Background reader failed (try Chrome or Edge)'));};
+    w.onmessage=ev=>{const m=ev.data;if(m.type==='progress'){onProgress(m.msg);return;}end();
+      if(m.type==='done')res(m);else rej(new Error(m.msg));};
+    const t=[msg.buf];if(msg.existing)t.push(msg.existing);
+    w.postMessage(msg,t);
+  });
+}
+
+/* ---------- upload one data file ---------- */
+function refreshFiles(){document.querySelectorAll('.card').forEach(c=>{c.querySelector('.go').disabled=!IS_ADMIN||!c.querySelector('input[type=file]').files.length;});}
+document.querySelectorAll('.card input[type=file]').forEach(i=>i.addEventListener('change',refreshFiles));
+document.querySelectorAll('.card .go').forEach(b=>b.addEventListener('click',()=>upload(b.closest('.card'))));
+
+async function upload(card){
+  const kind=card.dataset.kind,file=card.querySelector('input[type=file]').files[0],log=card.querySelector('.log'),btn=card.querySelector('.go');
+  if(!file)return;
+  const mode=kind==='mi'?(card.querySelector('input[name=mimode]:checked')||{}).value||'replace':'replace';
+  const set=(html,cls)=>{log.className='log'+(cls?' '+cls:'');log.innerHTML=html;};
+  const busy=t=>set('<span class="spin"></span>'+esc(t));
+  btn.disabled=true;document.querySelectorAll('.card .go').forEach(b=>b.disabled=true);
+  const t0=Date.now();
+  try{
+    let existing=null;
+    if(kind==='mi'&&mode==='add'){
+      if(!VERS.mi){throw new Error('There is no MI data on the server yet — upload a full file first.');}
+      busy('Downloading current MI data …');
+      const {data,error}=await sb.storage.from(BUCKET).download(VERS.mi.path);
+      if(error)throw new Error('Could not download current MI data: '+error.message);
+      existing=await data.arrayBuffer();
+    }
+    busy('Opening '+file.name+' ('+(file.size/1048576).toFixed(1)+' MB) …');
+    const buf=await file.arrayBuffer();
+    const r=await runWorker({kind,buf,name:file.name,mode,existing,xlsxUrl:XLSX_URL},busy);
+    const st=r.stats;
+    const version=Date.now(),path=kind+'/'+version+'.csv.gz';
+    busy('Uploading '+(r.blob.size/1048576).toFixed(1)+' MB to the server …');
+    {const {error}=await sb.storage.from(BUCKET).upload(path,new Blob([r.blob],{type:'application/gzip'}),{contentType:'application/gzip',cacheControl:'31536000',upsert:false});
+     if(error)throw new Error('Upload failed: '+error.message);}
+    busy('Saving …');
+    {const {error}=await sb.from('data_versions').upsert({kind,version,path,file_name:file.name,rows:st.rows,size_bytes:r.blob.size,uploaded_at:new Date().toISOString()});
+     if(error)throw new Error('File uploaded but could not be activated: '+error.message);}
+    await sb.from('upload_log').insert({kind,mode,file_name:file.name,rows:st.rows,details:st});
+    /* tidy: keep the current file and the last few as backup */
+    try{const {data:list}=await sb.storage.from(BUCKET).list(kind,{limit:100,sortBy:{column:'name',order:'desc'}});
+      const old=(list||[]).map(o=>kind+'/'+o.name).filter(p=>p!==path).slice(KEEP_OLD);
+      if(old.length)await sb.storage.from(BUCKET).remove(old);}catch(_){}
+    const secs=((Date.now()-t0)/1000).toFixed(0);
+    let msg='✓ Done in '+secs+' s — '+nf(st.rows)+' rows'+(st.distinct?' ('+nf(st.distinct)+' distinct consumers)':'')+' · '+(r.blob.size/1048576).toFixed(1)+' MB on server.';
+    if(st.mode==='add')msg+='\nAdded '+nf(st.added)+' new consumers to '+nf(st.before)+' already on the server'+(st.datesFilled?'; filled '+nf(st.datesFilled)+' missing survey dates':'')+'.';
+    if(st.blank)msg+='\n'+nf(st.blank)+' rows had no consumer number (skipped in reports).';
+    if(st.noDate)msg+='\n'+nf(st.noDate)+' rows without a usable survey date (counted as installed, not in date-range reports).';
+    if(st.notFound&&st.notFound.length)msg+='\nNot in this file (optional): '+st.notFound.join(', ')+'.';
+    msg+='\nReports now show this data. Sheet used: '+st.sheet+'.';
+    set(esc(msg),'ok');
+    card.querySelector('input[type=file]').value='';
+    await Promise.all([loadStatus(),loadHistory()]);
+  }catch(e){console.error(e);set('✗ '+esc(e.message||e),'bad');}
+  finally{refreshFiles();}
+}
+
+sb.auth.onAuthStateChange((ev)=>{if(ev==='SIGNED_OUT')showState();});
+showState();
+</script>
+</body>
+</html>
