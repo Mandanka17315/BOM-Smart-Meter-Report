@@ -297,6 +297,8 @@ table.rpt .pct{color:var(--warn);font-weight:600}
   table.rpt{font-size:11px}
   table.rpt th,table.rpt td{padding:5px 6px}
 }
+table.rpt tr.gcauto td{background:#e6f4ea!important}
+table.gct th{font-size:11px;line-height:1.2}
 </style>
 </head>
 <body>
@@ -304,7 +306,7 @@ table.rpt .pct{color:var(--warn);font-weight:600}
   <button class="burger" id="burger" title="Show/hide report list">☰</button>
   <div class="hgroup">
     <h1>Smart Meter All Status Report</h1>
-    <p>Baroda O&amp;M Circle — live data from the report server (Consumer Master · MI Data · Meter Type)</p>
+    <p>Baroda O&amp;M Circle — live data from the report server (Consumer Master · MI Data · Meter Type · Government Connection)</p>
   </div>
 </header>
 <div id="navscrim"></div>
@@ -864,6 +866,7 @@ const VIEWS=[
   {id:'r6',name:'Feeder Wise',hasDiv:1,hasCat:0,hasSlab:1,hasDate:0,hasFeederCat:1},
   {id:'r7',name:'SM Installed by Date',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1},
   {id:'r8',name:'SM Requirement (Category / Meter Type)',hasDiv:1,hasCat:0,hasSlab:0,hasDate:0,hasReq:1},
+  {id:'gc',name:'Government Connection',gc:1},
 ];
 let activeView='r1';const F={};
 function buildNav(){}
@@ -911,6 +914,7 @@ function renderView(){
   const def=VIEWS.find(v=>v.id===activeView);const p=$('tabpanel');p.innerHTML='';
   if(!F[activeView])F[activeView]={div:'ALL',cat:'ALL',slab:'ALL',from:'',to:'',fcats:[]};
   const f=F[activeView];if(!f.fcats)f.fcats=[];if(!f.rcats)f.rcats=[];if(!f.pcats)f.pcats=[];if(!f.rmts)f.rmts=[];if(!f.rload)f.rload='ALL';
+  if(def.gc){renderGC(p,f);return;}
   const ctrls=document.createElement('div');ctrls.className='controls';
   if(def.hasDiv)ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...S.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;if(def.hasFeederCat)f.fcats=[];renderView();}));
   ctrls.appendChild(ctrlSelect('Level',[{v:'SDN',t:'Sub Division level'},{v:'DIV',t:'Division level'}],LEVEL,v=>{LEVEL=v;renderView();}));
@@ -1179,7 +1183,177 @@ function aoaR8(f){
   const groupMerges=[];if(k>1){let c=1;d.groups.forEach(()=>{groupMerges.push({r:0,c,span:k});c+=k;});}
   return {title:R8_TITLE,sub:scopeSub8(f),header:[h1,h2],body,ncol:h1.length,groupMerges,firstColMergeV:true};
 }
-const TABNAME={r1:'Overall Div-Cat',r2:'Faulty Meter',r4:'LTMD-NRGP over 10KW',r5:'Village Wise',r6:'Feeder Wise',r7:'SM Installed by Date',r8:'SM Requirement'};
+const TABNAME={r1:'Overall Div-Cat',r2:'Faulty Meter',r4:'LTMD-NRGP over 10KW',r5:'Village Wise',r6:'Feeder Wise',r7:'SM Installed by Date',r8:'SM Requirement',gc:'Government Connection'};
+
+/* ================= GOVERNMENT CONNECTION =================
+   Mirrors the Government Connection workbook: the List sheet plus Summary-DIV and
+   Summary-SDN, with the same COUNTIFS rules as the workbook. Columns M (Remarks for Not
+   Replaced) and N (Final Remarks) decide every count. Before counting, a consumer that
+   appears in BOM MI Data and whose Final Remarks is "Pending" is turned into
+   "Replaced" in both M and N (done in the loader). Nothing else is changed. */
+const GC_NR=['Connection -Non-Use','Connection Permanent Lock','Consumer PDC','Meter Replaced, MI Pending','Non Govt','Not Approachable','Unconnected Release','No Network','PERTAIN TO VEMALI SDN'];
+/* p:1 = counted only while Final Remarks is Pending (as in the workbook's formulas) */
+const GC_PA=[{l:'Meter Not On Site',p:0},{l:'Waterworks Connection "R" Code',p:0},{l:'(-/5A) Meter Required',p:1},{l:'Consumer denied to SM replacement',p:1},{l:'Pending',p:1}];
+const GC_COLS=['Sr No','DIVISION_NAME','SUBDIV_NAME','CONSUMER_NO','Consumer Name','Add 1','Load','Meter No','Village','TARRIF','Phase','SM Installed','Remarks for Not Replaced','Final Remarks'];
+const GC_NOFILE='The Government Connection workbook is not on the report server yet. Upload it from <b>Upload data</b> (Government Connection card), then click <b>Reload latest data</b>.';
+const gcUp=v=>norm(v).toUpperCase();
+const gcEsc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const GC_NRU=GC_NR.map(gcUp),GC_PAU=GC_PA.map(x=>({l:gcUp(x.l),p:x.p}));
+function prepGC(G){
+  if(!G)return null;if(G.error)return {error:G.error,rows:[],divs:[]};
+  const H=G.hdr.map(h=>norm(h).toLowerCase());const ix=n=>H.indexOf(n.toLowerCase());
+  const I={};GC_COLS.forEach(c=>I[c]=ix(c));
+  const rows=G.rows.map((r,i)=>({r,div:gcUp(r[I.DIVISION_NAME]),sdn:gcUp(r[I.SUBDIV_NAME]),cn:norm(r[I.CONSUMER_NO]),
+    M:gcUp(r[I['Remarks for Not Replaced']]),N:gcUp(r[I['Final Remarks']]),auto:!!G.auto[i],
+    sd:G.sdate[i]?new Date(G.sdate[i]):null,om:G.origM[i],on:G.origN[i]}));
+  const divs=[...new Set(rows.map(x=>x.div).filter(Boolean))].sort();
+  const finals=new Map();rows.forEach(x=>{const v=norm(x.r[I['Final Remarks']]);if(!finals.has(x.N))finals.set(x.N,v||'(blank)');});
+  return {hdr:G.hdr,I,rows,divs,finals,updated:G.updated,inMi:G.inMi};
+}
+/* one summary row: C..U of the workbook */
+function gcCount(list){
+  const tot=list.length;let rep=0;const nr=new Array(GC_NR.length).fill(0),pa=new Array(GC_PA.length).fill(0);
+  for(const x of list){
+    if(x.N==='REPLACED')rep++;
+    const k=GC_NRU.indexOf(x.M);if(k>=0){nr[k]++;continue;}
+    for(let j=0;j<GC_PAU.length;j++)if(x.M===GC_PAU[j].l){if(!GC_PAU[j].p||x.N==='PENDING')pa[j]++;break;}
+  }
+  const nrt=nr.reduce((a,b)=>a+b,0);
+  return [tot,rep,tot-rep,...nr,nrt,...pa,pa[1]+pa[2]+pa[3]+pa[4]];
+}
+const gcTitle=s=>s.toLowerCase().replace(/(^|[\s(])([a-z])/g,(m,a,b)=>a+b.toUpperCase());
+function gcSummary(level,div){
+  let list=S.gc.rows;if(div&&div!=='ALL')list=list.filter(x=>x.div===gcUp(div));
+  const byDiv=new Map();for(const x of list){let a=byDiv.get(x.div);if(!a){a=[];byDiv.set(x.div,a);}a.push(x);}
+  const divs=[...byDiv.keys()].sort(),rows=[];
+  if(level==='DIV'){
+    divs.forEach(d=>rows.push({kind:'data',label:d,cells:gcCount(byDiv.get(d))}));
+    rows.push({kind:'grand',label:'Total',cells:gcCount(list)});
+  }else{
+    for(const d of divs){const a=byDiv.get(d),bs=new Map();
+      for(const x of a){let b=bs.get(x.sdn);if(!b){b=[];bs.set(x.sdn,b);}b.push(x);}
+      [...bs.keys()].sort().forEach(sd=>rows.push({kind:'data',label:sd,cells:gcCount(bs.get(sd))}));
+      rows.push({kind:'subtotal',label:gcTitle(d)+' Division',cells:gcCount(a)});}
+    if(!div||div==='ALL')rows.push({kind:'grand',label:'Baroda O&M Circle',cells:gcCount(list)});
+  }
+  return rows;
+}
+const GC_SUBH=()=>[...GC_NR,'Total Not to be Replace',...GC_PA.map(x=>x.l)];
+const GC_STRONG=new Set([2,19]);   // Pending as on Today, Final Liable for Replace
+function gcTableHTML(title,sub,nameH,rows){
+  let h=reportHeading(title,sub)+'<div class="tablescroll"><table class="rpt gct"><thead>';
+  h+=`<tr><th class="l" rowspan="2">${nameH}</th><th rowspan="2">Total</th><th rowspan="2">Already Replaced</th><th rowspan="2">Pending as on Today</th><th class="grp" colspan="10">Not Required to be Replaced</th><th class="grp" colspan="5">Pending</th><th rowspan="2">Final Liable for Replace</th></tr>`;
+  h+='<tr>'+GC_SUBH().map(x=>`<th>${gcEsc(x)}</th>`).join('')+'</tr></thead><tbody>';
+  rows.forEach(r=>{h+=`<tr class="${cls(r.kind)}"><td class="l">${gcEsc(r.label)}</td>`+r.cells.map((v,i)=>`<td${GC_STRONG.has(i)?' style="font-weight:700"':''}>${v.toLocaleString('en-IN')}</td>`).join('')+'</tr>';});
+  return h+'</tbody></table></div><div style="height:22px"></div>';
+}
+function aoaGC(level,f){
+  const nameH=level==='DIV'?'Name of Division':'Name of Sub Division';
+  const h1=[nameH,'Total','Already Replaced','Pending as on Today','Not Required to be Replaced',...Array(GC_NR.length).fill(''),'Pending',...Array(GC_PA.length-1).fill(''),'Final Liable for Replace'];
+  const h2=[nameH,'Total','Already Replaced','Pending as on Today',...GC_SUBH(),'Final Liable for Replace'];
+  const rows=gcSummary(level,f.div);
+  return {title:level==='DIV'?'GOVERNMENT CONNECTION SUMMARY':'GOVERNMENT CONNECTION - SUB DIVISION WISE SUMMARY',
+    sub:'',header:[h1,h2],body:rows.map(r=>({cells:[r.label,...r.cells],kind:r.kind})),ncol:h1.length,
+    groupMerges:[{r:0,c:4,span:GC_NR.length+1},{r:0,c:4+GC_NR.length+1,span:GC_PA.length}],
+    vMerges:[0,1,2,3,h1.length-1],headHeights:[22,62],colWidths:{1:22}};
+}
+function gcFiltered(f){
+  let L=S.gc.rows;
+  if(f.div&&f.div!=='ALL')L=L.filter(x=>x.div===gcUp(f.div));
+  if(f.gsdn&&f.gsdn!=='ALL')L=L.filter(x=>x.sdn===f.gsdn);
+  if(f.gfin&&f.gfin!=='ALL')L=L.filter(x=>x.N===f.gfin);
+  if(f.gauto==='AUTO')L=L.filter(x=>x.auto);
+  if(f.gq){const q=f.gq.toLowerCase();L=L.filter(x=>x.r.some(v=>String(v).toLowerCase().includes(q)));}
+  return L;
+}
+const GC_SHOW=['Sr No','DIVISION_NAME','SUBDIV_NAME','CONSUMER_NO','Consumer Name','Village','TARRIF','Phase','SM Installed','Remarks for Not Replaced','Final Remarks'];
+const GC_MAXROWS=300;
+function renderGC(p,f){
+  if(!f.gsdn)f.gsdn='ALL';if(!f.gfin)f.gfin='ALL';if(!f.gauto)f.gauto='ALL';if(f.gq==null)f.gq='';
+  const G=S.gc;
+  if(!G||G.error){p.innerHTML=reportHeading('Government Connection','')+'<div class="empty">'+(G&&G.error?gcEsc(G.error):GC_NOFILE)+'</div>';return;}
+  if(f.div!=='ALL'&&!G.divs.includes(gcUp(f.div)))f.div='ALL';
+  const ctrls=document.createElement('div');ctrls.className='controls';
+  ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...G.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;f.gsdn='ALL';renderView();}));
+  const sdns=[...new Set(G.rows.filter(x=>f.div==='ALL'||x.div===gcUp(f.div)).map(x=>x.sdn).filter(Boolean))].sort();
+  if(f.gsdn!=='ALL'&&!sdns.includes(f.gsdn))f.gsdn='ALL';
+  ctrls.appendChild(ctrlSelect('Sub Division (list)',[{v:'ALL',t:'All Sub Divisions'},...sdns.map(d=>({v:d,t:d}))],f.gsdn,v=>{f.gsdn=v;renderView();}));
+  ctrls.appendChild(ctrlSelect('Final Remarks (list)',[{v:'ALL',t:'All'},...[...G.finals].sort((a,b)=>a[1].localeCompare(b[1])).map(([k,t])=>({v:k,t}))],f.gfin,v=>{f.gfin=v;renderView();}));
+  ctrls.appendChild(ctrlSelect('Show (list)',[{v:'ALL',t:'All consumers'},{v:'AUTO',t:'Changed to Replaced from MI Data'}],f.gauto,v=>{f.gauto=v;renderView();}));
+  {const w=document.createElement('div');w.className='ctrl';const l=document.createElement('label');l.textContent='Search (list)';w.appendChild(l);
+   const i=document.createElement('input');i.type='search';i.placeholder='Consumer no / name / village';i.value=f.gq;i.style.cssText='padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;min-width:190px';
+   i.onchange=()=>{f.gq=i.value.trim();renderView();};w.appendChild(i);ctrls.appendChild(w);}
+  const dl=document.createElement('div');dl.className='ctrl';dl.style.marginLeft='auto';
+  const lb=document.createElement('label');lb.textContent='Download';dl.appendChild(lb);
+  const row=document.createElement('div');row.className='dlrow';
+  const mk=(t,ti,fn)=>{const b=document.createElement('button');b.className='btn ghost sm';b.textContent=t;b.title=ti;b.onclick=fn;row.appendChild(b);};
+  mk('Excel','Updated workbook: List + Summary-DIV + Summary-SDN',()=>exportGCWorkbook());
+  mk('PDF','Both summaries, A4 landscape',()=>exportOnePdf('gc'));
+  mk('Pending list','Consumers whose Final Remarks is still Pending (selected division / sub division)',()=>exportGCList('pending'));
+  mk('Filtered list','The list exactly as filtered below',()=>exportGCList('filtered'));
+  dl.appendChild(row);ctrls.appendChild(dl);p.appendChild(ctrls);
+  const hint=document.createElement('div');hint.className='mobhint';hint.textContent='Tip: swipe the table sideways to see all columns. The first column stays fixed.';p.appendChild(hint);
+  const nf=n=>(n||0).toLocaleString('en-IN');
+  const scope=f.div==='ALL'?'All Divisions':f.div;
+  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) marked <b>Pending</b> in Final Remarks are now present in BOM MI Data, so they are shown as <b>Replaced</b> in both <i>Remarks for Not Replaced</i> and <i>Final Remarks</i>, and the summaries below count them as replaced. Entries that are not Pending (e.g. Not Required to be Replaced, Consumer PDC) are kept as written even when the consumer is in MI Data.</div>`;
+  h+=gcTableHTML('Government Connection Summary — Division wise',scope,'Name of Division',gcSummary('DIV',f.div));
+  h+=gcTableHTML('Government Connection — Sub Division wise Summary',scope,'Name of Sub Division',gcSummary('SDN',f.div));
+  const L=gcFiltered(f),I=G.I;
+  h+=reportHeading('Government Connection — List',nf(L.length)+' consumer(s)'+(L.length>GC_MAXROWS?' · first '+GC_MAXROWS+' shown, download for all':''));
+  h+='<div class="tablescroll"><table class="rpt gcl"><thead><tr>'+GC_SHOW.map(c=>`<th${c==='Consumer Name'||c==='Remarks for Not Replaced'?' class="l"':''}>${gcEsc(c)}</th>`).join('')+'<th>MI Survey Date</th></tr></thead><tbody>';
+  L.slice(0,GC_MAXROWS).forEach(x=>{
+    const t=x.auto?` class="gcauto" title="Changed from MI Data — was: ${gcEsc(x.om)} / ${gcEsc(x.on)}"`:'';
+    h+=`<tr${t}>`+GC_SHOW.map(c=>{const v=c==='Sr No'?(G.rows.indexOf(x)+1):(I[c]>=0?x.r[I[c]]:'');return `<td${c==='Consumer Name'||c==='Remarks for Not Replaced'?' class="l"':''}>${gcEsc(v)}</td>`;}).join('')+
+       `<td>${x.sd?x.sd.toLocaleDateString('en-GB'):''}</td></tr>`;});
+  h+='</tbody></table></div>';
+  if(!L.length)h+='<div class="empty">No consumers match this selection.</div>';
+  const holder=document.createElement('div');holder.innerHTML=h;p.appendChild(holder);
+}
+function gcVal(c,v){if((c==='CONSUMER_NO'||c==='Load')&&/^-?\d+(\.\d+)?$/.test(String(v).trim()))return Number(v);return v;}
+function gcListSheet(wb,name,list){
+  const G=S.gc,I=G.I;
+  const cols=[...GC_COLS,'Changed from MI Data','MI Survey Date'];
+  const ws=wb.addWorksheet(name,{views:[{state:'frozen',ySplit:1}],
+    pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,paperSize:9,margins:{left:0.3,right:0.3,top:0.5,bottom:0.5,header:0.2,footer:0.2}}});
+  const hr=ws.addRow(cols);
+  hr.eachCell(c=>{c.fill={type:'pattern',pattern:'solid',fgColor:{argb:XLC.headFill}};c.font={bold:true,color:{argb:XLC.headFont}};c.border=bdr();c.alignment={horizontal:'center',vertical:'middle',wrapText:true};});
+  hr.height=30;
+  list.forEach((x,i)=>{
+    const vals=GC_COLS.map(c=>c==='Sr No'?i+1:(I[c]>=0?gcVal(c,x.r[I[c]]):''));
+    vals.push(x.auto?'Yes':'',x.sd?new Date(Date.UTC(x.sd.getFullYear(),x.sd.getMonth(),x.sd.getDate())):'');
+    const row=ws.addRow(vals);
+    row.eachCell({includeEmpty:true},c=>{c.border=bdr();c.font={size:10};});
+    if(x.auto)row.eachCell({includeEmpty:true},c=>{c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFE6F4EA'}};});
+  });
+  ws.getColumn(cols.length).numFmt='dd-mm-yyyy';
+  const W={'Sr No':7,DIVISION_NAME:12,SUBDIV_NAME:14,CONSUMER_NO:14,'Consumer Name':34,'Add 1':24,Load:7,'Meter No':15,Village:18,TARRIF:9,Phase:10,'SM Installed':9,'Remarks for Not Replaced':30,'Final Remarks':26,'Changed from MI Data':11,'MI Survey Date':12};
+  cols.forEach((c,i)=>ws.getColumn(i+1).width=W[c]||12);
+  ws.autoFilter={from:{row:1,column:1},to:{row:1,column:cols.length}};
+  ws.pageSetup.printTitlesRow='1:1';
+  return ws;
+}
+async function exportGCWorkbook(){
+  if(!S.gc||S.gc.error){toast('Government Connection data is not loaded');return;}
+  toast('Building workbook…');await new Promise(r=>setTimeout(r,30));
+  const f=F.gc||{div:'ALL'};
+  const wb=new ExcelJS.Workbook();
+  gcListSheet(wb,'List',S.gc.rows);
+  await buildWorkbook([{name:'Summary-DIV',rep:aoaGC('DIV',{div:'ALL'})},{name:'Summary-SDN',rep:aoaGC('SDN',{div:'ALL'})}],wb);
+  await saveWb(wb,'Government_Connection_'+new Date().toLocaleDateString('en-GB').replace(/\//g,'-')+'.xlsx');
+  toast('Workbook downloaded ('+S.gc.updated.toLocaleString('en-IN')+' changed from MI Data)');
+}
+async function exportGCList(kind){
+  if(!S.gc||S.gc.error){toast('Government Connection data is not loaded');return;}
+  const f=F.gc||{div:'ALL'};
+  let L;
+  if(kind==='pending'){L=S.gc.rows.filter(x=>x.N==='PENDING');if(f.div!=='ALL')L=L.filter(x=>x.div===gcUp(f.div));if(f.gsdn&&f.gsdn!=='ALL')L=L.filter(x=>x.sdn===f.gsdn);}
+  else L=gcFiltered(f);
+  if(!L.length){toast('No consumers for this selection');return;}
+  const wb=new ExcelJS.Workbook();gcListSheet(wb,kind==='pending'?'Pending':'List',L);
+  const tag=[f.div!=='ALL'?f.div:'',f.gsdn&&f.gsdn!=='ALL'?f.gsdn:''].filter(Boolean).join('_').replace(/[^\w]+/g,'-');
+  await saveWb(wb,'Govt_Connection_'+(kind==='pending'?'Pending':'List')+(tag?'_'+tag:'')+'.xlsx');
+  toast(L.length.toLocaleString('en-IN')+' consumers exported');
+}
 
 /* ================= STYLED EXCEL EXPORT (ExcelJS — full style + page setup support) ================= */
 const XLC={
@@ -1188,8 +1362,8 @@ const XLC={
 };
 function bdr(){const c={style:'thin',color:{argb:XLC.border}};return{top:c,left:c,bottom:c,right:c};}
 
-async function buildWorkbook(sheets){
-  const wb=new ExcelJS.Workbook();
+async function buildWorkbook(sheets,wbIn){
+  const wb=wbIn||new ExcelJS.Workbook();
   const used={};
   for(const {name,rep} of sheets){
     let sn=(name||'Sheet').replace(/[\\/?*\[\]:]/g,' ').slice(0,31);
@@ -1214,6 +1388,7 @@ async function buildWorkbook(sheets){
     // group header merges + first-col vertical merge
     if(rep.groupMerges){rep.groupMerges.forEach(g=>{ws.mergeCells(headTop+g.r,g.c+1,headTop+g.r,g.c+g.span);});}
     if(rep.firstColMergeV&&rep.header.length===2){ws.mergeCells(headTop,1,headTop+1,1);}
+    if(rep.vMerges&&rep.header.length===2){rep.vMerges.forEach(c=>ws.mergeCells(headTop,c+1,headTop+1,c+1));}
     // style header cells
     for(let hr=0;hr<rep.header.length;hr++){
       for(let c=1;c<=ncol;c++){
@@ -1226,6 +1401,7 @@ async function buildWorkbook(sheets){
       }
     }
     ws.getRow(headTop).height=24; if(rep.header.length===2)ws.getRow(headTop+1).height=18;
+    if(rep.headHeights)rep.headHeights.forEach((hh,i)=>ws.getRow(headTop+i).height=hh);
     // Body
     const bodyTop=r;
     rep.body.forEach(b=>{
@@ -1240,7 +1416,7 @@ async function buildWorkbook(sheets){
       r++;
     });
     // column widths — first column wider for labels, data columns compact
-    for(let c=1;c<=ncol;c++){ws.getColumn(c).width=c===1?17:9.5;}
+    for(let c=1;c<=ncol;c++){ws.getColumn(c).width=(rep.colWidths&&rep.colWidths[c])||(c===1?17:9.5);}
     // print title rows (repeat header on each page)
     ws.pageSetup.printTitlesRow=`${headTop}:${headTop+rep.header.length-1}`;
   }
@@ -1260,9 +1436,13 @@ function repSheets(id){
   if(id==='r6'){const f=F.r6||{div:'ALL',slab:'ALL',fcats:[]};return [
     {name:'Feeder Summary',rep:aoaR6Summary(f)},
     {name:'Feeder Detail',rep:aoaR6(f)}];}
+  if(id==='gc'){if(!S.gc||S.gc.error)return [];const f=F.gc||{div:'ALL'};return [
+    {name:'Govt Conn Summary-DIV',rep:aoaGC('DIV',f)},
+    {name:'Govt Conn Summary-SDN',rep:aoaGC('SDN',f)}];}
   const rep=reportAOA(id);return rep?[{name:TABNAME[id],rep}]:[];
 }
 async function exportOneXlsx(id){
+  if(id==='gc')return exportGCWorkbook();
   const sheets=repSheets(id);if(sheets.length===0){toast('Generate reports first');return;}
   const wb=await buildWorkbook(sheets);
   await saveWb(wb,'SmartMeter_'+TABNAME[id].replace(/[^\w]+/g,'_')+'.xlsx');toast('Excel downloaded');
@@ -1852,7 +2032,8 @@ const SB={url:'https://pdlvmsgfiyllyjtdyecx.supabase.co',
 const SHEETS={
   cm:{label:'Consumer Master', required:true},
   mi:{label:'MI Data',         required:true},
-  mt:{label:'Meter Type',      required:false}
+  mt:{label:'Meter Type',      required:false},
+  gc:{label:'Government Connection', required:false}
 };
 S.serverVers=null;
 async function serverVersions(){
@@ -1972,6 +2153,27 @@ function W_main(){
       const a=findCol(X,['consumer_no','consumer number','consumer no','consumerno']),b=findCol(X,['meter type','meter_type','metertype','type of meter']);
       if(a>=0&&b>=0){mtMap=new Map();for(let i=0;i<X.n;i++){const k=cnKey(X.cols[a][i]);if(!k)continue;const t=norm(X.cols[b][i]).replace(/\s+/g,' ');if(t)mtMap.set(k,t);else if(!mtMap.has(k))mtMap.set(k,'');}}
       T.mt=null;}
+    /* ---- Government Connection list ----
+       Rule: a consumer found in MI Data whose Final Remarks is "Pending" becomes
+       Replaced in both Final Remarks and Remarks for Not Replaced. Every other entry
+       (Replaced, Not Required to be Replaced, Consumer PDC, …) is left exactly as written. */
+    let gc=null;
+    if(T.gc&&T.gc.n){const X=T.gc;
+      const iCn=findCol(X,['consumer_no','consumer number','consumer no']),iM=findCol(X,['remarks for not replaced']),iN=findCol(X,['final remarks']);
+      if(iCn>=0&&iM>=0&&iN>=0){
+        const byKey=new Map();for(const [c,d] of miDate){const k=cnKey(c);if(!byKey.has(k)||(!byKey.get(k)&&d))byKey.set(k,d);}
+        const rows=[],auto=[],sd=[],om=[],on=[];let upd=0,inMi=0;
+        for(let i=0;i<X.n;i++){
+          const row=X.hdr.map((_,k)=>X.cols[k][i]);const cn=norm(row[iCn]);if(!cn)continue;
+          let d=miDate.get(cn);if(d===undefined)d=byKey.get(cnKey(cn));
+          let a=0,m0='',n0='';
+          if(d!==undefined){inMi++;
+            if(norm(row[iN]).toLowerCase()==='pending'){m0=row[iM];n0=row[iN];row[iM]='Replaced';row[iN]='Replaced';a=1;upd++;}}
+          rows.push(row);auto.push(a);sd.push(d||0);om.push(m0);on.push(n0);
+        }
+        gc={hdr:X.hdr,rows,auto,sdate:sd,origM:om,origN:on,updated:upd,inMi};
+      }else gc={error:'Government Connection file is missing CONSUMER_NO, Remarks for Not Replaced or Final Remarks'};
+      T.gc=null;}
     /* ---- Consumer Master ---- */
     const X=T.cm;const col=c=>findCol(X,c);
     const cC=col(['consumer_no','consumer number','consumer no']),cS=col(['subdiv_name','sub division','subdivision']),cT=col(['tarrif','tariff']),
@@ -2014,7 +2216,7 @@ function W_main(){
     const sl=a=>a.slice(0,r);
     const P={n:r,dicts:Dc,cn,div:sl(div),sdn:sl(sdn),tar:sl(tar),fdr:sl(fdr),vcd:sl(vcd),mt:sl(mt),ms:sl(ms),rep:sl(rep),sdate:sl(sdate),load:sl(load),
       mtLoaded:!!mtMap,noLoad:cL<0,miCount:miDate.size,miDateCount:miDated,audit,miss,errs,
-      cmCols:X.hdr};
+      cmCols:X.hdr,gc};
     postMessage({type:'done',P},[P.div.buffer,P.sdn.buffer,P.tar.buffer,P.fdr.buffer,P.vcd.buffer,P.mt.buffer,P.ms.buffer,P.rep.buffer,P.sdate.buffer,P.load.buffer]);
   };
 }
@@ -2036,6 +2238,7 @@ function applySheetData(P){
   S.noLoad=!!P.noLoad;S.divMissSdn=new Map(Object.entries(P.miss||{}));
   S.feederRef=Object.assign({},FEEDER_REF);S.fmUnknown=[];
   S.cmCols=SD_COLS.filter(c=>!(S.noLoad&&c==='CONTRACT_LOAD'));
+  S.gc=prepGC(P.gc);
   S.divs=[...new Set(recs.map(r=>r.div).filter(Boolean))].sort();
   S.built=true;
 }
@@ -2068,7 +2271,7 @@ function loadFromSheets(){
     const cfg={};
     for(const k of Object.keys(SHEETS)){
       const v=V&&V[k];
-      if(V&&!v){if(SHEETS[k].required)cfg[k]={label:SHEETS[k].label,required:true,url:null,ver:null};continue;}
+      if(V&&!v){if(SHEETS[k].required)cfg[k]={label:SHEETS[k].label,required:true,url:null,ver:null};else lines[k]='not uploaded';continue;}
       cfg[k]=v?{label:SHEETS[k].label,required:SHEETS[k].required,ver:v.version,
                 url:SB.url+'/storage/v1/object/public/'+SB.bucket+'/'+v.path}
               :{label:SHEETS[k].label,required:SHEETS[k].required,cacheOnly:true};
@@ -2115,7 +2318,7 @@ function stampAsOf(V){
   const old=bar.querySelector('.asof');if(old)old.remove();
   const as=document.createElement('div');as.className='asof';
   const f=iso=>{const d=new Date(iso);return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});};
-  if(V){const p=[];if(V.cm)p.push('Consumer Master '+f(V.cm.uploaded_at));if(V.mi)p.push('MI Data '+f(V.mi.uploaded_at));if(V.mt)p.push('Meter Type '+f(V.mt.uploaded_at));
+  if(V){const p=[];if(V.cm)p.push('Consumer Master '+f(V.cm.uploaded_at));if(V.mi)p.push('MI Data '+f(V.mi.uploaded_at));if(V.mt)p.push('Meter Type '+f(V.mt.uploaded_at));if(V.gc)p.push('Govt Connection '+f(V.gc.uploaded_at));
     as.textContent='Data as of: '+p.join(' · ');}
   else as.textContent='Offline — showing the copy saved on this device';
   bar.insertBefore(as,bar.firstChild);

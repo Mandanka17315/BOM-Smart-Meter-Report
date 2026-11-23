@@ -36,8 +36,9 @@ table.st{width:100%;border-collapse:collapse;font-size:13px}
 table.st th,table.st td{border-bottom:1px solid var(--line-soft);padding:7px 8px;text-align:left;vertical-align:top}
 table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weight:600;text-transform:uppercase}
 .tablescroll{overflow-x:auto}
-.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-@media(max-width:900px){.cards{grid-template-columns:1fr}}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+@media(max-width:1100px){.cards{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:640px){.cards{grid-template-columns:1fr}}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:9px}
 .card h3{margin:0;font-size:14.5px;color:var(--brand-dk)}
 .card .freq{display:inline-block;font-size:11px;font-weight:600;background:var(--chip);color:var(--brand);border-radius:10px;padding:1px 8px;margin-left:6px;vertical-align:1px}
@@ -57,7 +58,7 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
 <header class="app">
   <div>
     <h1>Smart Meter Data Upload</h1>
-    <p>Baroda O&amp;M Circle — Consumer Master (monthly) · BOM MI Data (daily) · Meter Type</p>
+    <p>Baroda O&amp;M Circle — Consumer Master (monthly) · BOM MI Data (daily) · Meter Type · Government Connection</p>
   </div>
   <span class="sp"></span>
   <a href="./">Open reports</a>
@@ -113,6 +114,13 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
         <button class="btn primary go" disabled>Upload Meter Type</button>
         <div class="log"></div>
       </div>
+      <div class="card" data-kind="gc">
+        <h3>Government Connection<span class="freq">When remarks change</span></h3>
+        <div class="muted">The Government Connection workbook (its <b>List</b> sheet is read). Pending entries found in MI Data are shown as Replaced automatically.</div>
+        <input type="file" accept=".xlsx,.xls,.csv">
+        <button class="btn primary go" disabled>Upload Government Connection</button>
+        <div class="log"></div>
+      </div>
     </div>
 
     <div class="panel" style="margin-top:16px">
@@ -132,7 +140,7 @@ const XLSX_URL='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min
 const KEEP_OLD=2;   // previous versions kept on the server as a backup
 
 const $=id=>document.getElementById(id);
-const LABEL={cm:'Consumer Master',mi:'BOM MI Data',mt:'Meter Type'};
+const LABEL={cm:'Consumer Master',mi:'BOM MI Data',mt:'Meter Type',gc:'Government Connection'};
 const nf=n=>(n||0).toLocaleString('en-IN');
 const when=iso=>{if(!iso)return'';const d=new Date(iso);return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});};
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -168,7 +176,7 @@ async function loadStatus(){
   const tb=$('statusTbl').tBodies[0];
   if(error){tb.innerHTML=`<tr><td colspan="5" class="err">${esc(error.message)}</td></tr>`;return;}
   VERS={};(data||[]).forEach(r=>VERS[r.kind]=r);
-  tb.innerHTML=['cm','mi','mt'].map(k=>{const r=VERS[k];
+  tb.innerHTML=['cm','mi','mt','gc'].map(k=>{const r=VERS[k];
     return r?`<tr><td><b>${LABEL[k]}</b></td><td>${esc(r.file_name)}</td><td>${nf(r.rows)}</td><td>${(r.size_bytes/1048576).toFixed(1)} MB</td><td>${when(r.uploaded_at)}</td></tr>`
             :`<tr><td><b>${LABEL[k]}</b></td><td colspan="4" class="muted">not uploaded yet</td></tr>`;}).join('');
 }
@@ -220,12 +228,27 @@ function WORKER(){
     mi:[{out:'Consumer Number',c:['consumer number','consumer_no','consumer no','consumerno'],req:true},
         {out:'Survey Date',c:['survey date','survey_date','surveydate','date of survey'],date:true}],
     mt:[{out:'CONSUMER_NO',c:['consumer_no','consumer number','consumer no','consumerno'],req:true},
-        {out:'Meter Type',c:['meter type','meter_type','metertype','type of meter'],req:true}]
+        {out:'Meter Type',c:['meter type','meter_type','metertype','type of meter'],req:true}],
+    /* Government Connection: columns A..N of the List sheet, in the same order (Check column dropped) */
+    gc:[{out:'Sr No',c:['sr no','sr. no','sr.no','sr','sr no.']},
+        {out:'DIVISION_NAME',c:['division_name','division','name of division'],req:true},
+        {out:'SUBDIV_NAME',c:['subdiv_name','sub division','subdivision','sub_division','subdivision name'],req:true},
+        {out:'CONSUMER_NO',c:['consumer_no','consumer number','consumer no','consumerno'],req:true,key:true},
+        {out:'Consumer Name',c:['consumer name','consumer_name','name']},
+        {out:'Add 1',c:['add 1','add1','address','address 1']},
+        {out:'Load',c:['load','contract_load','contract load']},
+        {out:'Meter No',c:['meter no','meter_no','meter number']},
+        {out:'Village',c:['village','village name']},
+        {out:'TARRIF',c:['tarrif','tariff']},
+        {out:'Phase',c:['phase']},
+        {out:'SM Installed',c:['sm installed']},
+        {out:'Remarks for Not Replaced',c:['remarks for not replaced','remarks for not replace','remarks'],req:true},
+        {out:'Final Remarks',c:['final remarks','final remark'],req:true}]
   };
   const hnorm=h=>norm(h).toLowerCase().replace(/\s+/g,' ');
 
   function pickSheet(wb,spec){
-    const key=spec[0].c;
+    const key=(spec.find(f=>f.key)||spec[0]).c;
     for(const name of wb.SheetNames){
       const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:true,blankrows:false});
       for(let i=0;i<Math.min(15,rows.length);i++){
@@ -254,7 +277,8 @@ function WORKER(){
       const wb=XLSX.read(new Uint8Array(buf),{type:'array',cellFormula:false,cellHTML:false,cellText:false,cellStyles:false});
       say('Finding columns …');
       const S=pickSheet(wb,spec);
-      if(!S)throw new Error('No sheet has a "'+spec[0].c[0].toUpperCase()+'" column heading in its first rows.');
+      const kf=spec.find(f=>f.key)||spec[0];
+      if(!S)throw new Error('No sheet has a "'+kf.out+'" column heading in its first rows.');
       const hdr=S.rows[S.hdrRow].map(hnorm);
       const idx=spec.map(f=>{for(let k=0;k<hdr.length;k++)if(f.c.includes(hdr[k]))return k;return -1;});
       const missingReq=spec.filter((f,i)=>f.req&&idx[i]<0).map(f=>f.out);
@@ -284,10 +308,11 @@ function WORKER(){
         var extra={mode:'add',before,added,datesFilled:dated,newFileRows:body.length};
       }else{
         lines.push(use.map(x=>csv(x.f.out)).join(','));
+        const ki=Math.max(0,use.findIndex(x=>x.f.key));
         for(const r of body){
           const vals=use.map(x=>x.f.date?dateText(r[x.i]):cell(r[x.i]));
-          if(!vals[0]){if(vals.every(v=>!v))continue;blank++;}
-          else distinct.add(vals[0]);
+          if(!vals[ki]){if(vals.every(v=>!v))continue;blank++;}
+          else distinct.add(vals[ki]);
           if(kind==='mi'&&vals[0]&&use[1]&&!vals[1])noDate++;
           lines.push(vals.map(csv).join(','));rows++;
         }
