@@ -98,12 +98,14 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
       </div>
       <div class="card" data-kind="mi">
         <h3>BOM MI Data<span class="freq">Daily</span></h3>
-        <div class="muted">Smart meter installation data. A consumer present here = meter replaced.</div>
-        <input type="file" accept=".xlsx,.xls,.csv">
+        <div class="muted">Select <b>both</b> portal CSV files together — <b>MI_Report</b> and <b>NSC_Report</b> — exactly as downloaded (no need to run the MI Data Extractor). An <b>MI Data.xlsx</b> also works.</div>
+        <input type="file" accept=".csv,.xlsx,.xls" multiple>
+        <div class="picked muted"></div>
         <div class="modes">
           <label><input type="radio" name="mimode" value="replace" checked> <span><b>Full file</b> — replaces all MI data (use when the file has every installation to date)</span></label>
           <label><input type="radio" name="mimode" value="add"> <span><b>Only new rows</b> — adds to the MI data already on the server</span></label>
         </div>
+        <label class="muted" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="miXlsx"> Also download a copy as MI Data.xlsx (portal CSVs only)</label>
         <button class="btn primary go" disabled>Upload MI Data</button>
         <div class="log"></div>
       </div>
@@ -267,10 +269,143 @@ function WORKER(){
     return new TextDecoder().decode(u);
   }
 
+  /* ===== Portal CSV → MI Data (same logic as MI_Data_Extractor.html) =====
+     MI_Report.csv (MI Type "MMR") and NSC_Report.csv (MI Type "NSC") are read in streamed
+     chunks, so even a 200+ MB export does not need to fit in memory at once. Columns are taken
+     by the same letters as the extractor; the heading at each letter is checked, and if the portal
+     ever moves a column it is found by its heading name instead. */
+  const PORTAL={
+    MMR:{label:'MI_Report',cols:{'Division':['D',['division']],'Sub Division':['E',['sub division']],'Sub Category Code':['R',['sub category code','subcategory code']],
+         'SR No':null,'Consumer Number':['T',['consumer number']],'New Meter Number':['AU',['new meter number']],'Survey Date':['CJ',['survey date']]}},
+    NSC:{label:'NSC_Report',cols:{'Division':['D',['division']],'Sub Division':['E',['sub division']],'Sub Category Code':['AD',['subcategory code','sub category code']],
+         'SR No':['M',['sr no','sr. no']],'Consumer Number':['N',['temp consumer number','consumer number']],'New Meter Number':['AO',['new meter qr code for nsc','new meter number']],'Survey Date':['CL',['survey date']]}}
+  };
+  const OUTH=['MI Type','Division','Sub Division','Sub Category Code','SR No','Consumer Number','New Meter Number','Survey Date'];
+  const colIdx=l=>{let n=0;for(const ch of l.toUpperCase())n=n*26+(ch.charCodeAt(0)-64);return n-1;};
+  /* strict day-first date (no Date.parse fallback, as in the extractor) */
+  function strictYMD(v){
+    const s=String(v==null?'':v).trim();if(!s)return'';
+    if(/^\d+(\.\d+)?$/.test(s)){const n=+s;return n>20000&&n<80000?serialYMD(n):'';}
+    let m=s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})(?:[ T].*)?$/);
+    if(m){let y=+m[3];if(y<100)y+=2000;const dt=new Date(y,+m[2]-1,+m[1]);return validDMY(dt,+m[1],+m[2],y)?ymd(y,+m[2],+m[1]):'';}
+    m=s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+    if(m){const dt=new Date(+m[1],+m[2]-1,+m[3]);return validDMY(dt,+m[3],+m[2],+m[1])?ymd(+m[1],+m[2],+m[3]):'';}
+    m=s.match(/^(\d{1,2})[-\/ ]([A-Za-z]{3})[A-Za-z]*[-\/ ,]*(\d{2,4})$/);
+    if(m){const mi=MON3.indexOf(m[2].toLowerCase());if(mi>=0){let y=+m[3];if(y<100)y+=2000;const dt=new Date(y,mi,+m[1]);if(validDMY(dt,+m[1],mi+1,y))return ymd(y,mi+1,+m[1]);}}
+    return '';
+  }
+  /* consumer number as a number: leading zeroes removed (02601175451 → 2601175451) */
+  const cnNum=v=>{const s=String(v==null?'':v).trim();if(/^\d+$/.test(s))return s.replace(/^0+(?=\d)/,'');const n=Number(s);return s&&Number.isFinite(n)&&/^[\d.eE+-]+$/.test(s)?String(n):s;};
+
+  /* streaming CSV reader: calls onHeader(cells) once, then onRow(cellsByIndex) for each row,
+     keeping only the columns in `want` (set after the header is seen) */
+  async function streamCSV(file,onHeader,onRow,onProgress){
+    const rd=file.stream().pipeThrough(new TextDecoderStream('utf-8')).getReader();
+    let want=null,inQ=false,qClose=false,field='',col=0,row=[],isHdr=true,chars=0,lastP=0,first=true;
+    const endField=()=>{if(isHdr||want[col])row[col]=field;field='';col++;};
+    const endRow=()=>{
+      if(isHdr){want=onHeader(row);isHdr=false;}
+      else if(col>1||row[0]){onRow(row);}
+      row=[];col=0;};
+    for(;;){
+      const {done,value}=await rd.read();if(done)break;
+      let t=value;if(first){first=false;if(t.charCodeAt(0)===0xFEFF)t=t.slice(1);}
+      chars+=t.length;
+      for(let i=0;i<t.length;i++){
+        const c=t.charCodeAt(i);
+        if(inQ){if(c===34){inQ=false;qClose=true;}else if(isHdr||want[col])field+=t[i];continue;}
+        if(c===34){if(qClose&&(isHdr||want[col]))field+='"';inQ=true;qClose=false;continue;}
+        qClose=false;
+        if(c===44)endField();
+        else if(c===10){endField();endRow();}
+        else if(c!==13){if(isHdr||want[col])field+=t[i];}
+      }
+      if(chars-lastP>8e6){lastP=chars;onProgress(Math.min(99,Math.round(chars/file.size*100)));}
+    }
+    if(field!==''||col>0){endField();endRow();}
+  }
+
+  async function portalMI({files,mode,existing,wantXlsx,xlsxUrl}){
+    const say=msg=>postMessage({type:'progress',msg});
+    const out=[];          // [type,div,sdn,subcat,sr,cn,meter,ymd]
+    const per={};let blank=0,noDate=0;
+    // put MI_Report first, then NSC_Report, like the extractor
+    const typed=[];
+    for(const f of files){
+      const head=await f.slice(0,65536).text();const h1=head.split(/\r?\n/)[0].toLowerCase();
+      const type=/temp consumer number|new meter qr code for nsc/.test(h1)||/nsc/i.test(f.name)?'NSC':'MMR';
+      typed.push({f,type});
+    }
+    typed.sort((a,b)=>a.type===b.type?0:a.type==='MMR'?-1:1);
+    const types=typed.map(x=>x.type);
+    if(new Set(types).size!==types.length)throw new Error('Two files of the same kind were selected ('+types.join(', ')+'). Select one MI_Report and one NSC_Report.');
+    if(mode!=='add'&&!(types.includes('MMR')&&types.includes('NSC')))
+      throw new Error('For a Full upload select both portal files together: MI_Report.csv and NSC_Report.csv (only '+PORTAL[types[0]].label+' was selected). To add just one file to the data already on the server, choose "Only new rows".');
+    for(const {f,type} of typed){
+      const P=PORTAL[type];let idx=null,n=0;
+      await streamCSV(f,hdr=>{
+        const H=hdr.map(h=>hnorm(h));idx={};const want=[];const miss=[];
+        for(const [k,v] of Object.entries(P.cols)){
+          if(!v){idx[k]=-1;continue;}
+          let i=colIdx(v[0]);
+          if(!(i<H.length&&v[1].includes(H[i]))){const j=H.findIndex(x=>v[1].includes(x));if(j>=0)i=j;else if(i>=H.length||k==='Consumer Number'||k==='Survey Date')miss.push(k+' ('+v[0]+')');}
+          idx[k]=i;want[i]=true;
+        }
+        if(miss.length)throw new Error(P.label+' ('+f.name+'): column not found — '+miss.join(', ')+'. Is this the right portal report?');
+        return want;
+      },r=>{
+        const g=k=>idx[k]>=0?String(r[idx[k]]==null?'':r[idx[k]]).trim():'';
+        const rec=[type,g('Division'),g('Sub Division'),g('Sub Category Code'),g('SR No'),cnNum(g('Consumer Number')),g('New Meter Number'),strictYMD(g('Survey Date'))];
+        if(!rec.slice(1).some(x=>x!==''))return;
+        if(!rec[5])blank++;else if(!rec[7])noDate++;
+        out.push(rec);n++;
+      },pc=>say('Reading '+P.label+' … '+pc+'%'));
+      per[P.label]=n;
+    }
+    say('Preparing MI Data ('+out.length.toLocaleString('en-IN')+' rows) …');
+    let lines=[],rows=0,extra={mode:mode==='add'?'add':'replace'};const distinct=new Set();
+    if(mode==='add'){
+      const map=new Map();let before=0,added=0,dated=0;
+      if(existing){const t=await gunzipText(existing);const L=t.split(/\r?\n/);
+        for(let i=1;i<L.length;i++){if(!L[i])continue;const p=L[i].split(',');const c=p[0].replace(/^"|"$/g,'');if(!c)continue;const d=p[1]||'';if(!map.has(c)||(!map.get(c)&&d))map.set(c,d);}
+        before=map.size;}
+      for(const r of out){const c=r[5];if(!c)continue;if(!map.has(c)){map.set(c,r[7]);added++;}else if(!map.get(c)&&r[7]){map.set(c,r[7]);dated++;}}
+      lines.push('Consumer Number,Survey Date');for(const [c,d] of map)lines.push(csv(c)+','+d);rows=map.size;
+      Object.assign(extra,{before,added,datesFilled:dated,newFileRows:out.length});
+    }else{
+      lines.push('Consumer Number,Survey Date');
+      for(const r of out){lines.push(csv(r[5])+','+r[7]);rows++;if(r[5])distinct.add(r[5]);}
+    }
+    say('Compressing …');
+    const text=lines.join('\n');lines=null;
+    const blob=await gzip(text);
+    let xlsxBlob=null;
+    if(wantXlsx){
+      say('Making MI Data.xlsx copy …');
+      if(typeof XLSX==='undefined')importScripts(xlsxUrl);
+      const aoa=[OUTH];
+      for(const r of out){
+        const cn=/^\d{1,15}$/.test(r[5])?+r[5]:r[5];
+        let d='';if(r[7]){const [y,m,dd]=r[7].split('-').map(Number);d=Math.round(Date.UTC(y,m-1,dd)/86400000)+25569;}
+        aoa.push([r[0],r[1],r[2],r[3],r[4],cn,r[6],d]);
+      }
+      const ws=XLSX.utils.aoa_to_sheet(aoa);
+      for(let i=1;i<aoa.length;i++){const a=XLSX.utils.encode_cell({r:i,c:5});if(ws[a]&&ws[a].t==='n')ws[a].z='0';
+        const b=XLSX.utils.encode_cell({r:i,c:7});if(ws[b]&&ws[b].t==='n')ws[b].z='dd-mmm-yyyy';}
+      ws['!autofilter']={ref:'A1:H'+aoa.length};
+      ws['!cols']=[{wch:12},{wch:20},{wch:20},{wch:20},{wch:16},{wch:20},{wch:22},{wch:16}];
+      const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'MI Data');
+      xlsxBlob=new Blob([XLSX.write(wb,{type:'array',bookType:'xlsx'})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+    }
+    postMessage({type:'done',blob,xlsxBlob,stats:Object.assign({rows,blank,distinct:distinct.size||undefined,noDate,
+      sheet:Object.entries(per).map(([k,v])=>k+' '+v.toLocaleString('en-IN')+' rows').join(' + '),found:{source:'portal CSV'},notFound:[],textMB:+(text.length/1048576).toFixed(1)},extra)});
+  }
+
   onmessage=async ev=>{
     const {kind,buf,name,mode,existing,xlsxUrl}=ev.data;
     const say=msg=>postMessage({type:'progress',msg});
     try{
+      if(ev.data.portal){await portalMI(ev.data);return;}
       if(typeof XLSX==='undefined')importScripts(xlsxUrl);
       const spec=SPEC[kind];
       say('Reading '+name+' …');
@@ -334,19 +469,25 @@ function runWorker(msg,onProgress){
     w.onerror=e=>{end();rej(new Error(e.message||'Background reader failed (try Chrome or Edge)'));};
     w.onmessage=ev=>{const m=ev.data;if(m.type==='progress'){onProgress(m.msg);return;}end();
       if(m.type==='done')res(m);else rej(new Error(m.msg));};
-    const t=[msg.buf];if(msg.existing)t.push(msg.existing);
+    const t=[msg.buf,msg.existing].filter(Boolean);
     w.postMessage(msg,t);
   });
 }
 
 /* ---------- upload one data file ---------- */
 function refreshFiles(){document.querySelectorAll('.card').forEach(c=>{c.querySelector('.go').disabled=!IS_ADMIN||!c.querySelector('input[type=file]').files.length;});}
-document.querySelectorAll('.card input[type=file]').forEach(i=>i.addEventListener('change',refreshFiles));
+document.querySelectorAll('.card input[type=file]').forEach(i=>i.addEventListener('change',()=>{
+  const pk=i.closest('.card').querySelector('.picked');
+  if(pk)pk.innerHTML=[...i.files].map(f=>{const nsc=/nsc/i.test(f.name),csv=/\.csv$/i.test(f.name);
+    return '• '+esc(f.name)+' — '+(f.size/1048576).toFixed(1)+' MB'+(csv?(nsc?' <b>(NSC_Report)</b>':' <b>(MI_Report)</b>'):'');}).join('<br>');
+  refreshFiles();}));
 document.querySelectorAll('.card .go').forEach(b=>b.addEventListener('click',()=>upload(b.closest('.card'))));
 
 async function upload(card){
-  const kind=card.dataset.kind,file=card.querySelector('input[type=file]').files[0],log=card.querySelector('.log'),btn=card.querySelector('.go');
+  const kind=card.dataset.kind,files=[...card.querySelector('input[type=file]').files],log=card.querySelector('.log'),btn=card.querySelector('.go');
+  const file=files[0];
   if(!file)return;
+  const portal=kind==='mi'&&files.some(f=>/\.csv$/i.test(f.name));
   const mode=kind==='mi'?(card.querySelector('input[name=mimode]:checked')||{}).value||'replace':'replace';
   const set=(html,cls)=>{log.className='log'+(cls?' '+cls:'');log.innerHTML=html;};
   const busy=t=>set('<span class="spin"></span>'+esc(t));
@@ -361,18 +502,28 @@ async function upload(card){
       if(error)throw new Error('Could not download current MI data: '+error.message);
       existing=await data.arrayBuffer();
     }
-    busy('Opening '+file.name+' ('+(file.size/1048576).toFixed(1)+' MB) …');
-    const buf=await file.arrayBuffer();
-    const r=await runWorker({kind,buf,name:file.name,mode,existing,xlsxUrl:XLSX_URL},busy);
+    let r,fileName=file.name;
+    if(portal){
+      if(files.some(f=>!/\.csv$/i.test(f.name)))throw new Error('Select either the portal CSV files or one Excel file, not both.');
+      if(files.length>2)throw new Error('Select at most two files: MI_Report.csv and NSC_Report.csv.');
+      fileName=files.map(f=>f.name).join(' + ');
+      busy('Opening '+files.length+' portal file(s) ('+(files.reduce((a,f)=>a+f.size,0)/1048576).toFixed(0)+' MB) …');
+      r=await runWorker({kind,portal:true,files,mode,existing,wantXlsx:$('miXlsx').checked,xlsxUrl:XLSX_URL},busy);
+    }else{
+      if(files.length>1)throw new Error('Select one Excel file (or the two portal CSV files).');
+      busy('Opening '+file.name+' ('+(file.size/1048576).toFixed(1)+' MB) …');
+      const buf=await file.arrayBuffer();
+      r=await runWorker({kind,buf,name:file.name,mode,existing,xlsxUrl:XLSX_URL},busy);
+    }
     const st=r.stats;
     const version=Date.now(),path=kind+'/'+version+'.csv.gz';
     busy('Uploading '+(r.blob.size/1048576).toFixed(1)+' MB to the server …');
     {const {error}=await sb.storage.from(BUCKET).upload(path,new Blob([r.blob],{type:'application/gzip'}),{contentType:'application/gzip',cacheControl:'31536000',upsert:false});
      if(error)throw new Error('Upload failed: '+error.message);}
     busy('Saving …');
-    {const {error}=await sb.from('data_versions').upsert({kind,version,path,file_name:file.name,rows:st.rows,size_bytes:r.blob.size,uploaded_at:new Date().toISOString()});
+    {const {error}=await sb.from('data_versions').upsert({kind,version,path,file_name:fileName,rows:st.rows,size_bytes:r.blob.size,uploaded_at:new Date().toISOString()});
      if(error)throw new Error('File uploaded but could not be activated: '+error.message);}
-    await sb.from('upload_log').insert({kind,mode,file_name:file.name,rows:st.rows,details:st});
+    await sb.from('upload_log').insert({kind,mode,file_name:fileName,rows:st.rows,details:st});
     /* tidy: keep the current file and the last few as backup */
     try{const {data:list}=await sb.storage.from(BUCKET).list(kind,{limit:100,sortBy:{column:'name',order:'desc'}});
       const old=(list||[]).map(o=>kind+'/'+o.name).filter(p=>p!==path).slice(KEEP_OLD);
@@ -384,6 +535,8 @@ async function upload(card){
     if(st.noDate)msg+='\n'+nf(st.noDate)+' rows without a usable survey date (counted as installed, not in date-range reports).';
     if(st.notFound&&st.notFound.length)msg+='\nNot in this file (optional): '+st.notFound.join(', ')+'.';
     msg+='\nReports now show this data. Sheet used: '+st.sheet+'.';
+    if(r.xlsxBlob){const a=document.createElement('a');a.href=URL.createObjectURL(r.xlsxBlob);a.download='MI Data.xlsx';document.body.appendChild(a);a.click();
+      setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},4000);msg+='\nMI Data.xlsx copy downloaded.';}
     set(esc(msg),'ok');
     card.querySelector('input[type=file]').value='';
     await Promise.all([loadStatus(),loadHistory()]);
