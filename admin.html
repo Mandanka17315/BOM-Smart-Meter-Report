@@ -102,10 +102,9 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
         <input type="file" accept=".csv,.xlsx,.xls" multiple>
         <div class="picked muted"></div>
         <div class="modes">
-          <label><input type="radio" name="mimode" value="replace" checked> <span><b>Full file</b> — replaces all MI data (use when the file has every installation to date)</span></label>
-          <label><input type="radio" name="mimode" value="add"> <span><b>Only new rows</b> — adds to the MI data already on the server</span></label>
+          <label><input type="radio" name="mimode" value="replace"> <span><b>Full file</b> — replaces all MI data (use when the file has every installation to date)</span></label>
+          <label><input type="radio" name="mimode" value="add" checked> <span><b>Only new rows</b> — adds to the MI data already on the server</span></label>
         </div>
-        <label class="muted" style="display:flex;gap:6px;align-items:center;cursor:pointer"><input type="checkbox" id="miXlsx"> Also download a copy as MI Data.xlsx (portal CSVs only)</label>
         <button class="btn primary go" disabled>Upload MI Data</button>
         <div class="log"></div>
       </div>
@@ -508,7 +507,7 @@ async function upload(card){
       if(files.length>2)throw new Error('Select at most two files: MI_Report.csv and NSC_Report.csv.');
       fileName=files.map(f=>f.name).join(' + ');
       busy('Opening '+files.length+' portal file(s) ('+(files.reduce((a,f)=>a+f.size,0)/1048576).toFixed(0)+' MB) …');
-      r=await runWorker({kind,portal:true,files,mode,existing,wantXlsx:$('miXlsx').checked,xlsxUrl:XLSX_URL},busy);
+      r=await runWorker({kind,portal:true,files,mode,existing,wantXlsx:false,xlsxUrl:XLSX_URL},busy);
     }else{
       if(files.length>1)throw new Error('Select one Excel file (or the two portal CSV files).');
       busy('Opening '+file.name+' ('+(file.size/1048576).toFixed(1)+' MB) …');
