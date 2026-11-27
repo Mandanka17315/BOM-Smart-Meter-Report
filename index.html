@@ -1269,44 +1269,28 @@ function gcFiltered(f){
 const GC_SHOW=['Sr No','DIVISION_NAME','SUBDIV_NAME','CONSUMER_NO','Consumer Name','Village','TARRIF','Phase','SM Installed','Remarks for Not Replaced','Final Remarks'];
 const GC_MAXROWS=300;
 function renderGC(p,f){
-  if(!f.gsdn)f.gsdn='ALL';if(!f.gfin)f.gfin='ALL';if(!f.gauto)f.gauto='ALL';if(f.gq==null)f.gq='';
+  if(!f.glvl)f.glvl='DIV';
   const G=S.gc;
   if(!G||G.error){p.innerHTML=reportHeading('Government Connection','')+'<div class="empty">'+(G&&G.error?gcEsc(G.error):GC_NOFILE)+'</div>';return;}
   if(f.div!=='ALL'&&!G.divs.includes(gcUp(f.div)))f.div='ALL';
   const ctrls=document.createElement('div');ctrls.className='controls';
-  ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...G.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;f.gsdn='ALL';renderView();}));
-  const sdns=[...new Set(G.rows.filter(x=>f.div==='ALL'||x.div===gcUp(f.div)).map(x=>x.sdn).filter(Boolean))].sort();
-  if(f.gsdn!=='ALL'&&!sdns.includes(f.gsdn))f.gsdn='ALL';
-  ctrls.appendChild(ctrlSelect('Sub Division (list)',[{v:'ALL',t:'All Sub Divisions'},...sdns.map(d=>({v:d,t:d}))],f.gsdn,v=>{f.gsdn=v;renderView();}));
-  ctrls.appendChild(ctrlSelect('Final Remarks (list)',[{v:'ALL',t:'All'},...[...G.finals].sort((a,b)=>a[1].localeCompare(b[1])).map(([k,t])=>({v:k,t}))],f.gfin,v=>{f.gfin=v;renderView();}));
-  ctrls.appendChild(ctrlSelect('Show (list)',[{v:'ALL',t:'All consumers'},{v:'AUTO',t:'Changed to Replaced from MI Data'}],f.gauto,v=>{f.gauto=v;renderView();}));
-  {const w=document.createElement('div');w.className='ctrl';const l=document.createElement('label');l.textContent='Search (list)';w.appendChild(l);
-   const i=document.createElement('input');i.type='search';i.placeholder='Consumer no / name / village';i.value=f.gq;i.style.cssText='padding:6px 8px;border:1px solid var(--line);border-radius:6px;font:inherit;min-width:190px';
-   i.onchange=()=>{f.gq=i.value.trim();renderView();};w.appendChild(i);ctrls.appendChild(w);}
+  ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...G.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;renderView();}));
+  ctrls.appendChild(ctrlSelect('Level',[{v:'DIV',t:'Division wise'},{v:'SDN',t:'Sub Division wise'}],f.glvl,v=>{f.glvl=v;renderView();}));
   const dl=document.createElement('div');dl.className='ctrl';dl.style.marginLeft='auto';
   const lb=document.createElement('label');lb.textContent='Download';dl.appendChild(lb);
   const row=document.createElement('div');row.className='dlrow';
   const mk=(t,ti,fn)=>{const b=document.createElement('button');b.className='btn ghost sm';b.textContent=t;b.title=ti;b.onclick=fn;row.appendChild(b);};
-  mk('Excel','Updated workbook: List + Summary-DIV + Summary-SDN',()=>exportGCWorkbook());
-  mk('PDF','Both summaries, A4 landscape',()=>exportOnePdf('gc'));
-  mk('Pending list','Consumers whose Final Remarks is still Pending (selected division / sub division)',()=>exportGCList('pending'));
-  mk('Filtered list','The list exactly as filtered below',()=>exportGCList('filtered'));
+  mk('Excel','This summary as Excel',()=>exportOneXlsx('gc'));
+  mk('PDF','This summary, A4 landscape',()=>exportOnePdf('gc'));
+  mk('Pending list','Consumers whose Final Remarks is still Pending (selected division)',()=>exportGCList('pending'));
   dl.appendChild(row);ctrls.appendChild(dl);p.appendChild(ctrls);
   const hint=document.createElement('div');hint.className='mobhint';hint.textContent='Tip: swipe the table sideways to see all columns. The first column stays fixed.';p.appendChild(hint);
   const nf=n=>(n||0).toLocaleString('en-IN');
   const scope=f.div==='ALL'?'All Divisions':f.div;
-  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) marked <b>Pending</b> in Final Remarks are now present in BOM MI Data, so they are shown as <b>Replaced</b> in both <i>Remarks for Not Replaced</i> and <i>Final Remarks</i>, and the summaries below count them as replaced. Entries that are not Pending (e.g. Not Required to be Replaced, Consumer PDC) are kept as written even when the consumer is in MI Data.</div>`;
-  h+=gcTableHTML('Government Connection Summary — Division wise',scope,'Name of Division',gcSummary('DIV',f.div));
-  h+=gcTableHTML('Government Connection — Sub Division wise Summary',scope,'Name of Sub Division',gcSummary('SDN',f.div));
-  const L=gcFiltered(f),I=G.I;
-  h+=reportHeading('Government Connection — List',nf(L.length)+' consumer(s)'+(L.length>GC_MAXROWS?' · first '+GC_MAXROWS+' shown, download for all':''));
-  h+='<div class="tablescroll"><table class="rpt gcl"><thead><tr>'+GC_SHOW.map(c=>`<th${c==='Consumer Name'||c==='Remarks for Not Replaced'?' class="l"':''}>${gcEsc(c)}</th>`).join('')+'<th>MI Survey Date</th></tr></thead><tbody>';
-  L.slice(0,GC_MAXROWS).forEach(x=>{
-    const t=x.auto?` class="gcauto" title="Changed from MI Data — was: ${gcEsc(x.om)} / ${gcEsc(x.on)}"`:'';
-    h+=`<tr${t}>`+GC_SHOW.map(c=>{const v=c==='Sr No'?(G.rows.indexOf(x)+1):(I[c]>=0?x.r[I[c]]:'');return `<td${c==='Consumer Name'||c==='Remarks for Not Replaced'?' class="l"':''}>${gcEsc(v)}</td>`;}).join('')+
-       `<td>${x.sd?x.sd.toLocaleDateString('en-GB'):''}</td></tr>`;});
-  h+='</tbody></table></div>';
-  if(!L.length)h+='<div class="empty">No consumers match this selection.</div>';
+  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) marked <b>Pending</b> in Final Remarks are now present in BOM MI Data and are counted as <b>Replaced</b>. Entries that are not Pending (e.g. Not Required to be Replaced, Consumer PDC) are kept as written.</div>`;
+  h+=f.glvl==='SDN'
+    ?gcTableHTML('Government Connection — Sub Division wise Summary',scope,'Name of Sub Division',gcSummary('SDN',f.div))
+    :gcTableHTML('Government Connection Summary — Division wise',scope,'Name of Division',gcSummary('DIV',f.div));
   const holder=document.createElement('div');holder.innerHTML=h;p.appendChild(holder);
 }
 function gcVal(c,v){if((c==='CONSUMER_NO'||c==='Load')&&/^-?\d+(\.\d+)?$/.test(String(v).trim()))return Number(v);return v;}
@@ -1346,11 +1330,11 @@ async function exportGCList(kind){
   if(!S.gc||S.gc.error){toast('Government Connection data is not loaded');return;}
   const f=F.gc||{div:'ALL'};
   let L;
-  if(kind==='pending'){L=S.gc.rows.filter(x=>x.N==='PENDING');if(f.div!=='ALL')L=L.filter(x=>x.div===gcUp(f.div));if(f.gsdn&&f.gsdn!=='ALL')L=L.filter(x=>x.sdn===f.gsdn);}
+  if(kind==='pending'){L=S.gc.rows.filter(x=>x.N==='PENDING');if(f.div!=='ALL')L=L.filter(x=>x.div===gcUp(f.div));}
   else L=gcFiltered(f);
   if(!L.length){toast('No consumers for this selection');return;}
   const wb=new ExcelJS.Workbook();gcListSheet(wb,kind==='pending'?'Pending':'List',L);
-  const tag=[f.div!=='ALL'?f.div:'',f.gsdn&&f.gsdn!=='ALL'?f.gsdn:''].filter(Boolean).join('_').replace(/[^\w]+/g,'-');
+  const tag=(f.div!=='ALL'?f.div:'').replace(/[^\w]+/g,'-');
   await saveWb(wb,'Govt_Connection_'+(kind==='pending'?'Pending':'List')+(tag?'_'+tag:'')+'.xlsx');
   toast(L.length.toLocaleString('en-IN')+' consumers exported');
 }
@@ -1436,13 +1420,11 @@ function repSheets(id){
   if(id==='r6'){const f=F.r6||{div:'ALL',slab:'ALL',fcats:[]};return [
     {name:'Feeder Summary',rep:aoaR6Summary(f)},
     {name:'Feeder Detail',rep:aoaR6(f)}];}
-  if(id==='gc'){if(!S.gc||S.gc.error)return [];const f=F.gc||{div:'ALL'};return [
-    {name:'Govt Conn Summary-DIV',rep:aoaGC('DIV',f)},
-    {name:'Govt Conn Summary-SDN',rep:aoaGC('SDN',f)}];}
+  if(id==='gc'){if(!S.gc||S.gc.error)return [];const f=F.gc||{div:'ALL'};const lv=f.glvl==='SDN'?'SDN':'DIV';
+    return [{name:lv==='SDN'?'Govt Conn Summary-SDN':'Govt Conn Summary-DIV',rep:aoaGC(lv,f)}];}
   const rep=reportAOA(id);return rep?[{name:TABNAME[id],rep}]:[];
 }
 async function exportOneXlsx(id){
-  if(id==='gc')return exportGCWorkbook();
   const sheets=repSheets(id);if(sheets.length===0){toast('Generate reports first');return;}
   const wb=await buildWorkbook(sheets);
   await saveWb(wb,'SmartMeter_'+TABNAME[id].replace(/[^\w]+/g,'_')+'.xlsx');toast('Excel downloaded');
@@ -1540,13 +1522,17 @@ function repToPdf(doc,rep){
   const body=rep.body.map(b=>b.cells);
   const totalIdx=rep.body.map((b,i)=>({b,i})).filter(x=>x.b.kind==='grand'||x.b.kind==='subtotal').map(x=>x.i);
 
-  doc.autoTable({
+  /* A table that fits on one page is stretched to fill it: the text is made larger where it
+     still fits, and the rows are made taller so no blank space is left below the table. */
+  const BASE=6.2,MARGIN={left:18,right:18,top:38,bottom:28};
+  const opts=(fs,minH,draw)=>({
     startY,head,body,theme:'grid',
-    styles:{fontSize:6.2,cellPadding:1.5,halign:'center',valign:'middle',lineColor:[140,163,180],lineWidth:.3,textColor:[26,39,51],overflow:'linebreak'},
-    headStyles:{fillColor:[214,228,240],textColor:[23,54,74],fontStyle:'bold',fontSize:6.2,halign:'center',lineColor:[140,163,180],lineWidth:.3},
+    styles:{fontSize:fs,cellPadding:1.5*Math.min(fs/BASE,1.3),halign:'center',valign:'middle',lineColor:[140,163,180],lineWidth:.3,textColor:[26,39,51],overflow:'linebreak'},
+    headStyles:{fillColor:[214,228,240],textColor:[23,54,74],fontStyle:'bold',fontSize:Math.min(fs,BASE*1.1),halign:'center',lineColor:[140,163,180],lineWidth:.3},
+    bodyStyles:minH?{minCellHeight:minH}:{},
     columnStyles:{0:{halign:'left'}},
     alternateRowStyles:{fillColor:[247,250,252]},
-    margin:{left:18,right:18,top:38,bottom:28},
+    margin:MARGIN,
     tableWidth:'auto',
     didParseCell:d=>{
       if(d.section==='body'&&totalIdx.includes(d.row.index)){
@@ -1555,12 +1541,26 @@ function repToPdf(doc,rep){
         d.cell.styles.fillColor=kind==='grand'?[201,220,236]:[223,234,243];
       }
     },
-    didDrawPage:()=>{
+    didDrawPage:draw?()=>{
       const ph=doc.internal.pageSize.getHeight();
       doc.setFont('helvetica','normal');doc.setFontSize(7.5);doc.setTextColor(150);
       doc.text('Page '+doc.internal.getNumberOfPages(),pageW-18,ph-12,{align:'right'});
-    }
+    }:undefined
   });
+  const avail=doc.internal.pageSize.getHeight()-MARGIN.bottom-startY-2;
+  const probe=(fs,minH)=>{const t=newDoc();t.autoTable(opts(fs,minH,false));const T=t.lastAutoTable;
+    return {pages:t.getNumberOfPages(),h:T.finalY-startY,headH:(T.head||[]).reduce((a,r)=>a+r.height,0)};};
+  let fs=BASE,minH=0;
+  if(body.length&&body.length<=120){
+    const p0=probe(BASE,0);
+    if(p0.pages===1&&p0.h<avail*0.95){
+      for(const k of [1.55,1.4,1.25,1.12]){const q=probe(BASE*k,0);if(q.pages===1&&q.h<=avail){fs=BASE*k;break;}}
+      const q=fs===BASE?p0:probe(fs,0);
+      const rowH=Math.min((avail-q.headH)/body.length,30);   // at most 30 pt per row
+      if(rowH>(q.h-q.headH)/body.length){for(const k of [1,0.97,0.93,0.88]){if(probe(fs,rowH*k).pages===1){minH=rowH*k;break;}}}
+    }
+  }
+  doc.autoTable(opts(fs,minH,true));
   return doc.lastAutoTable.finalY;
 }
 function exportOnePdf(id){const sheets=repSheets(id);if(sheets.length===0){toast('Generate reports first');return;}const doc=newDoc();sheets.forEach((s,i)=>{if(i>0)doc.addPage();repToPdf(doc,s.rep);});doc.save('SmartMeter_'+TABNAME[id].replace(/[^\w]+/g,'_')+'.pdf');toast('PDF downloaded');}
@@ -2318,8 +2318,9 @@ function stampAsOf(V){
   const old=bar.querySelector('.asof');if(old)old.remove();
   const as=document.createElement('div');as.className='asof';
   const f=iso=>{const d=new Date(iso);return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});};
-  if(V){const p=[];if(V.cm)p.push('Consumer Master '+f(V.cm.uploaded_at));if(V.mi)p.push('MI Data '+f(V.mi.uploaded_at));if(V.mt)p.push('Meter Type '+f(V.mt.uploaded_at));if(V.gc)p.push('Govt Connection '+f(V.gc.uploaded_at));
-    as.textContent='Data as of: '+p.join(' · ');}
+  /* MI data is the previous day's portal data: show the day before the upload date, no time */
+  const asOf=iso=>{const d=new Date(iso);d.setDate(d.getDate()-1);return String(d.getDate()).padStart(2,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+d.getFullYear();};
+  if(V)as.textContent=V.mi?'Data as of: MI Data '+asOf(V.mi.uploaded_at):'Data as of: MI Data not uploaded yet';
   else as.textContent='Offline — showing the copy saved on this device';
   bar.insertBefore(as,bar.firstChild);
 }
