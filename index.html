@@ -248,6 +248,10 @@ main{flex:1;overflow-y:auto;padding:22px 28px 40px;min-width:0;scroll-behavior:s
 .dlall .asof::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 4px rgba(22,163,74,.15)}
 .dlall .sep{width:1px;align-self:stretch;background:var(--line);margin:2px 3px}
 
+/* on report tabs only the "Data as of" line stays; the download-everything tools live on the Dashboard */
+.dlall.compact{padding:10px 16px}
+.dlall.compact>:not(.asof){display:none!important}
+.dlall.compact .asof{padding-bottom:0;margin-bottom:0;border-bottom:0}
 /* ---------- KPI CARDS ---------- */
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) minmax(0,1.6fr);gap:14px;margin-bottom:18px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:16px 18px;box-shadow:var(--sh-1);display:flex;flex-direction:column;gap:6px;min-width:0;animation:rise .35s ease both}
@@ -1055,6 +1059,7 @@ function renderView(){
   const def=VIEWS.find(v=>v.id===activeView);const p=$('tabpanel');p.innerHTML='';
   if(!F[activeView])F[activeView]={div:'ALL',cat:'ALL',slab:'ALL',from:'',to:'',fcats:[]};
   const f=F[activeView];if(!f.fcats)f.fcats=[];if(!f.rcats)f.rcats=[];if(!f.pcats)f.pcats=[];if(!f.rmts)f.rmts=[];if(!f.rload)f.rload='ALL';
+  {const bar=document.querySelector('.dlall');if(bar)bar.classList.toggle('compact',!def.dash);}
   if(def.dash){renderDash(p);return;}
   if(def.gc){renderGC(p,f);return;}
   const ctrls=document.createElement('div');ctrls.className='controls';
