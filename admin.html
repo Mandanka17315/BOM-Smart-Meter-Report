@@ -5,69 +5,114 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Smart Meter Data Upload</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.50.0/dist/umd/supabase.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{
-  --ink:#1a2733; --ink-soft:#4a5b6b; --line:#d9e0e6; --line-soft:#eaeef1;
-  --bg:#eef1f4; --panel:#ffffff; --brand:#0f5a8c; --brand-dk:#0a4066;
-  --accent:#c47a00; --ok:#1a7a4c; --warn:#b23a2f; --chip:#eef4f8;
+  --navy:#172554; --navy-2:#1e3a8a; --blue:#2563eb; --blue-soft:#eff6ff; --blue-line:#bfdbfe;
+  --bg:#f8fafc; --panel:#fff; --ink:#1e293b; --ink-soft:#64748b; --ink-faint:#94a3b8; --line:#e2e8f0; --line-soft:#f1f5f9;
+  --ok:#16a34a; --ok-soft:#f0fdf4; --ok-line:#bbf7d0; --warn:#d97706; --warn-soft:#fffbeb; --danger:#dc2626; --danger-soft:#fef2f2; --danger-line:#fecaca;
+  --brand:#2563eb; --brand-dk:#172554; --chip:#eff6ff;
+  --r-sm:6px; --r:10px; --r-lg:14px;
+  --sh-1:0 1px 2px rgba(15,23,42,.05),0 1px 3px rgba(15,23,42,.06); --sh-2:0 4px 14px rgba(15,23,42,.08),0 1px 3px rgba(15,23,42,.05);
+  --font:"Inter","Segoe UI",Roboto,system-ui,-apple-system,sans-serif;
 }
 *{box-sizing:border-box}
 html,body{margin:0}
-body{font-family:"Segoe UI",Roboto,system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.45}
-header.app{background:linear-gradient(180deg,var(--brand),var(--brand-dk));color:#fff;padding:12px 20px;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-header.app h1{margin:0;font-size:17px;font-weight:650;letter-spacing:.2px}
-header.app p{margin:2px 0 0;font-size:11.5px;opacity:.85}
+body{font-family:var(--font);background:var(--bg);color:var(--ink);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;min-height:100vh}
+svg.i{width:18px;height:18px;flex:0 0 auto;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+header.app{height:60px;background:var(--panel);border-bottom:1px solid var(--line);padding:0 20px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:10}
+header.app .brandmark{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--navy),var(--blue));display:grid;place-items:center;color:#fff;flex:0 0 auto;box-shadow:0 4px 10px rgba(37,99,235,.28)}
+header.app .brandmark svg.i{width:20px;height:20px;stroke-width:2}
+header.app .hg{min-width:0}
+header.app h1{margin:0;font-size:16px;font-weight:700;color:var(--navy);letter-spacing:-.01em;white-space:nowrap}
+header.app p{margin:1px 0 0;font-size:12px;color:var(--ink-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header.app .sp{flex:1}
-header.app a,header.app button{color:#fff;background:rgba(255,255,255,.14);border:0;border-radius:6px;padding:6px 12px;font:inherit;font-size:13px;text-decoration:none;cursor:pointer}
-header.app a:hover,header.app button:hover{background:rgba(255,255,255,.25)}
-main{max-width:1100px;margin:0 auto;padding:18px 16px 50px}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:16px;padding:16px}
-.panel h2{margin:0 0 10px;font-size:15px;font-weight:650;color:var(--brand-dk)}
+header.app a,header.app button{display:inline-flex;align-items:center;gap:7px;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:7px 12px;font:inherit;font-size:13px;font-weight:600;text-decoration:none;cursor:pointer;transition:border-color .15s,color .15s,background .15s;white-space:nowrap}
+header.app a:hover,header.app button:hover{border-color:var(--blue);color:var(--blue);background:var(--blue-soft)}
+main{max-width:1240px;margin:0 auto;padding:26px 20px 50px}
+.pagehead{margin:0 0 18px}
+.pagehead h2{margin:0;font-size:22px;font-weight:750;letter-spacing:-.02em;color:var(--navy)}
+.pagehead p{margin:4px 0 0;color:var(--ink-soft);font-size:13.5px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);margin-bottom:18px;padding:18px 20px;box-shadow:var(--sh-1)}
+.panel h2{margin:0 0 12px;font-size:15px;font-weight:700;color:var(--navy);display:flex;align-items:center;gap:9px}
+.panel h2 svg.i{color:var(--blue)}
 .muted{color:var(--ink-soft);font-size:12.5px}
-.login{max-width:380px;margin:40px auto}
-.login label{display:block;font-size:12.5px;font-weight:600;color:var(--ink-soft);margin:10px 0 4px}
-.login input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:6px;font:inherit}
-.btn{border:1px solid var(--brand);background:#fff;color:var(--brand);border-radius:6px;padding:8px 16px;font:inherit;font-weight:600;cursor:pointer}
-.btn.primary{background:var(--brand);color:#fff}
-.btn:disabled{opacity:.45;cursor:not-allowed}
-.login .btn{width:100%;margin-top:14px;padding:10px}
-.err{color:var(--warn);font-size:13px;margin-top:10px;min-height:1em}
-table.st{width:100%;border-collapse:collapse;font-size:13px}
-table.st th,table.st td{border-bottom:1px solid var(--line-soft);padding:7px 8px;text-align:left;vertical-align:top}
-table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weight:600;text-transform:uppercase}
-.tablescroll{overflow-x:auto}
-.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.login{max-width:400px;margin:50px auto;padding:28px 28px 22px;box-shadow:var(--sh-2)}
+.login .lock{width:46px;height:46px;border-radius:12px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;margin-bottom:14px}
+.login h2{font-size:19px;margin-bottom:6px}
+.login label{display:block;font-size:12px;font-weight:650;color:var(--ink-soft);margin:14px 0 5px;text-transform:uppercase;letter-spacing:.05em}
+.login input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-sm);font:inherit;transition:border-color .15s,box-shadow .15s}
+.login input:focus{outline:none;border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.15)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:1px solid var(--blue);background:#fff;color:var(--blue);border-radius:var(--r);padding:10px 16px;font:inherit;font-weight:600;font-size:13.5px;cursor:pointer;transition:background .15s,box-shadow .15s,transform .05s}
+.btn:active{transform:translateY(1px)}
+.btn.primary{background:var(--blue);color:#fff;box-shadow:0 1px 2px rgba(37,99,235,.3)}
+.btn.primary:hover{background:#1d4ed8;box-shadow:0 4px 12px rgba(37,99,235,.3)}
+.btn:disabled{background:#cbd5e1;border-color:#cbd5e1;color:#fff;box-shadow:none;cursor:not-allowed}
+.login .btn{width:100%;margin-top:18px;padding:11px}
+.err{color:var(--danger);font-size:13px;margin-top:10px;min-height:1em}
+table.st{width:100%;border-collapse:separate;border-spacing:0;font-size:13px;font-variant-numeric:tabular-nums}
+table.st th,table.st td{border-bottom:1px solid var(--line-soft);padding:10px 12px;text-align:left;vertical-align:top}
+table.st th{font-size:11px;letter-spacing:.06em;color:var(--ink-soft);font-weight:650;text-transform:uppercase;background:#f8fafc;border-bottom:1px solid var(--line)}
+table.st tbody tr:hover td{background:#f8fafc}
+table.st tbody tr:last-child td{border-bottom:0}
+.tablescroll{overflow-x:auto;border:1px solid var(--line);border-radius:var(--r)}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
 @media(max-width:1100px){.cards{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:640px){.cards{grid-template-columns:1fr}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;display:flex;flex-direction:column;gap:9px}
-.card h3{margin:0;font-size:14.5px;color:var(--brand-dk)}
-.card .freq{display:inline-block;font-size:11px;font-weight:600;background:var(--chip);color:var(--brand);border-radius:10px;padding:1px 8px;margin-left:6px;vertical-align:1px}
-.card input[type=file]{font-size:12.5px;width:100%}
-.card .modes{display:flex;flex-direction:column;gap:4px;font-size:12.5px}
-.card .modes label{display:flex;gap:6px;align-items:flex-start;cursor:pointer}
-.card .log{font-size:12.5px;background:#f6f8fa;border:1px solid var(--line-soft);border-radius:6px;padding:8px;min-height:38px;white-space:pre-wrap;word-break:break-word}
-.card .log.ok{background:#f2faf6;border-color:#bfe3cf}
-.card .log.bad{background:#fdf3f0;border-color:#e8c4bc}
-.spin{display:inline-block;width:12px;height:12px;border:2px solid #b9cbd9;border-top-color:var(--brand);border-radius:50%;animation:r .8s linear infinite;vertical-align:-1px;margin-right:6px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px;display:flex;flex-direction:column;gap:11px;box-shadow:var(--sh-1);transition:box-shadow .2s,border-color .2s}
+.card:hover{box-shadow:var(--sh-2);border-color:#cbd5e1}
+.card .chead{display:flex;align-items:flex-start;gap:11px}
+.card .cic{width:38px;height:38px;border-radius:10px;display:grid;place-items:center;background:var(--blue-soft);color:var(--blue);flex:0 0 auto}
+.card[data-kind=mi] .cic{background:var(--ok-soft);color:var(--ok)}
+.card[data-kind=mt] .cic{background:#eef2ff;color:var(--navy)}
+.card[data-kind=gc] .cic{background:var(--warn-soft);color:var(--warn)}
+.card h3{margin:0;font-size:15px;font-weight:700;color:var(--navy);line-height:1.3}
+.card .freq{display:inline-block;font-size:10.5px;font-weight:650;letter-spacing:.04em;text-transform:uppercase;background:var(--blue-soft);color:var(--blue);border:1px solid var(--blue-line);border-radius:999px;padding:1px 8px;margin-top:4px}
+.card input[type=file]{font-size:12.5px;width:100%;padding:14px 12px;border:1.5px dashed #cbd5e1;border-radius:var(--r);background:#fbfdff;cursor:pointer;transition:border-color .15s,background .15s}
+.card input[type=file]:hover{border-color:var(--blue);background:var(--blue-soft)}
+.card input[type=file]::file-selector-button{font:inherit;font-weight:600;font-size:12.5px;border:1px solid var(--line);background:#fff;color:var(--ink);border-radius:var(--r-sm);padding:6px 11px;margin-right:9px;cursor:pointer}
+.card .picked:empty{display:none}
+.card .modes{display:flex;flex-direction:column;gap:6px;font-size:12.5px;background:#f8fafc;border:1px solid var(--line-soft);border-radius:var(--r);padding:10px}
+.card .modes label{display:flex;gap:8px;align-items:flex-start;cursor:pointer}
+.card .modes input{accent-color:var(--blue);margin-top:3px}
+.card .go{margin-top:auto}
+.card .log{font-size:12.5px;background:#f8fafc;border:1px solid var(--line-soft);border-radius:var(--r);padding:10px;min-height:40px;white-space:pre-wrap;word-break:break-word;color:var(--ink-soft)}
+.card .log:empty::before{content:"No upload yet in this session";color:var(--ink-faint)}
+.card .log.ok{background:var(--ok-soft);border-color:var(--ok-line);color:#14532d}
+.card .log.bad{background:var(--danger-soft);border-color:var(--danger-line);color:#7f1d1d}
+.spin{display:inline-block;width:13px;height:13px;border:2px solid var(--blue-line);border-top-color:var(--blue);border-radius:50%;animation:r .8s linear infinite;vertical-align:-2px;margin-right:7px}
 @keyframes r{to{transform:rotate(360deg)}}
 .hide{display:none!important}
-.credit{text-align:center;color:var(--ink-soft);font-size:12px;margin-top:24px}
+.credit{text-align:center;color:var(--ink-faint);font-size:12px;margin-top:28px}
+.credit b{color:var(--ink-soft);font-weight:600}
+@media(max-width:640px){
+  header.app{padding:0 12px}
+  header.app p{display:none}
+  header.app a span,header.app button span{display:none}
+  main{padding:18px 12px 40px}
+  .pagehead h2{font-size:19px}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header class="app">
-  <div>
+  <div class="brandmark"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg></div>
+  <div class="hg">
     <h1>Smart Meter Data Upload</h1>
     <p>Baroda O&amp;M Circle — Consumer Master (monthly) · BOM MI Data (daily) · Meter Type · Government Connection</p>
   </div>
   <span class="sp"></span>
-  <a href="./">Open reports</a>
-  <button id="logout" class="hide">Log out</button>
+  <a href="./"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/></svg><span>Open reports</span></a>
+  <button id="logout" class="hide"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Log out</span></button>
 </header>
 
 <main>
   <!-- LOGIN -->
   <div class="panel login hide" id="loginBox">
+    <div class="lock"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
     <h2>Log in to upload data</h2>
     <div class="muted">Only uploaders listed in the database can upload. Anyone can view the reports without logging in.</div>
     <form id="loginForm">
@@ -82,22 +127,23 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
 
   <!-- UPLOADER -->
   <div id="app" class="hide">
+    <div class="pagehead"><h2>Data uploads</h2><p>Upload the latest files here. The report website picks them up automatically for everyone.</p></div>
     <div class="panel">
-      <h2>Data on the server now</h2>
+      <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/></svg>Data on the server now</h2>
       <div class="tablescroll"><table class="st" id="statusTbl"><thead><tr><th>Data</th><th>File</th><th>Rows</th><th>Size</th><th>Uploaded</th></tr></thead><tbody></tbody></table></div>
       <div class="err" id="notAdmin"></div>
     </div>
 
     <div class="cards">
       <div class="card" data-kind="cm">
-        <h3>Consumer Master<span class="freq">Monthly</span></h3>
+        <div class="chead"><span class="cic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><div><h3>Consumer Master</h3><span class="freq">Monthly</span></div></div>
         <div class="muted">Full consumer list (.xlsx). Replaces the previous month's master.</div>
         <input type="file" accept=".xlsx,.xls,.csv">
         <button class="btn primary go" disabled>Upload Consumer Master</button>
         <div class="log"></div>
       </div>
       <div class="card" data-kind="mi">
-        <h3>BOM MI Data<span class="freq">Daily</span></h3>
+        <div class="chead"><span class="cic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg></span><div><h3>BOM MI Data</h3><span class="freq">Daily</span></div></div>
         <div class="muted">Select <b>both</b> portal CSV files together — <b>MI_Report</b> and <b>NSC_Report</b> — exactly as downloaded (no need to run the MI Data Extractor). An <b>MI Data.xlsx</b> also works.</div>
         <input type="file" accept=".csv,.xlsx,.xls" multiple>
         <div class="picked muted"></div>
@@ -109,14 +155,14 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
         <div class="log"></div>
       </div>
       <div class="card" data-kind="mt">
-        <h3>Meter Type<span class="freq">When changed</span></h3>
+        <div class="chead"><span class="cic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4"/><circle cx="12" cy="12" r="4"/></svg></span><div><h3>Meter Type</h3><span class="freq">When changed</span></div></div>
         <div class="muted">Consumer No → 1 Ph / 3 Ph / CT Operation. Used by the SM Requirement tab.</div>
         <input type="file" accept=".xlsx,.xls,.csv">
         <button class="btn primary go" disabled>Upload Meter Type</button>
         <div class="log"></div>
       </div>
       <div class="card" data-kind="gc">
-        <h3>Government Connection<span class="freq">When remarks change</span></h3>
+        <div class="chead"><span class="cic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="m12 2 8 5H4z"/></svg></span><div><h3>Government Connection</h3><span class="freq">When remarks change</span></div></div>
         <div class="muted">The Government Connection workbook (its <b>List</b> sheet is read). Pending entries found in MI Data are shown as Replaced automatically.</div>
         <input type="file" accept=".xlsx,.xls,.csv">
         <button class="btn primary go" disabled>Upload Government Connection</button>
@@ -125,7 +171,7 @@ table.st th{font-size:11.5px;letter-spacing:.3px;color:var(--ink-soft);font-weig
     </div>
 
     <div class="panel" style="margin-top:16px">
-      <h2>Recent uploads</h2>
+      <h2><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Recent uploads</h2>
       <div class="tablescroll"><table class="st" id="histTbl"><thead><tr><th>When</th><th>Data</th><th>File</th><th>Rows</th><th>By</th></tr></thead><tbody></tbody></table></div>
     </div>
   </div>
