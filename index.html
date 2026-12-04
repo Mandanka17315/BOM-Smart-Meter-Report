@@ -339,6 +339,27 @@ table.rpt .pct{color:var(--danger);font-weight:650}
 table.rpt tr.gcauto td{background:#dcfce7!important}
 table.gct th{font-size:11px;line-height:1.25}
 
+
+/* ---------- DASHBOARD ---------- */
+.dashbar{align-items:center;justify-content:space-between}
+.dashtitle h3{margin:0;font-size:18px;font-weight:750;letter-spacing:-.01em;color:var(--navy)}
+.dashtitle .meta{font-size:12.5px;color:var(--ink-soft);margin-top:2px}
+.kpis.dk,.kpis.dk2{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpis.dk2 .kpi .k-val{font-size:22px}
+.dgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.dcard{background:#fff;border:1px solid var(--line);border-radius:var(--r-lg);padding:16px 18px 12px;box-shadow:var(--sh-1);min-width:0;animation:rise .35s ease both}
+.dcard.tall{grid-row:span 2}
+.dhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px}
+.dhead h4{margin:0;font-size:14.5px;font-weight:700;color:var(--navy)}
+.dhead .meta{font-size:12px;color:var(--ink-soft);margin-top:2px}
+.dlink{flex:0 0 auto;border:1px solid var(--line);background:#fff;color:var(--blue);font:inherit;font-size:11.5px;font-weight:600;border-radius:999px;padding:4px 10px;cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s}
+.dlink:hover{background:var(--blue-soft);border-color:var(--blue-line)}
+.dchart svg{display:block;width:100%;height:auto}
+.dchart rect{transition:opacity .15s}
+.dchart rect:hover{opacity:.82}
+@media(max-width:1100px){.dgrid{grid-template-columns:1fr}.dcard.tall{grid-row:auto}.kpis.dk,.kpis.dk2{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:820px){.dashbar .ctrl{flex:1 1 100%}.dcard{padding:13px 12px 8px}.dhead{flex-direction:column}.dashtitle h3{font-size:16px}}
+
 /* scrollbars */
 .tablescroll::-webkit-scrollbar,main::-webkit-scrollbar,nav.side::-webkit-scrollbar{width:10px;height:10px}
 .tablescroll::-webkit-scrollbar-thumb,main::-webkit-scrollbar-thumb{background:#cbd5e1;border-radius:10px;border:2px solid #fff}
@@ -482,7 +503,6 @@ nav.side::-webkit-scrollbar-thumb{background:rgba(255,255,255,.15);border-radius
           <button class="btn ghost" id="dl-sitedata" style="display:none">Export Site Data</button>
           <button class="btn ghost" id="dl-bundle" title="Export a compact bundle for publishing the online Report Viewer"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>Export Report Bundle (for web)</button>
         </div>
-        <div class="kpis" id="kpis"></div>
         <div class="tabpanel" id="tabpanel"></div>
         <div class="credit">Prepared by <b>A H Mandanka</b> · Junior Engineer · Baroda O&amp;M Circle Office</div>
       </div>
@@ -768,13 +788,13 @@ $('gen').addEventListener('click',async()=>{
     pt.textContent='Building reports…';await new Promise(r=>setTimeout(r,20));
     S.divs=[...new Set(recs.map(r=>r.div).filter(Boolean))].sort();
     S.built=true;
-    $('report-area').style.display='block';renderKPIs();
+    $('report-area').style.display='block';
     $('cm-count').style.display='inline-block';$('cm-count').textContent=recs.length.toLocaleString()+' consumers';
     $('mi-count').style.display='inline-block';$('mi-count').textContent=S.miSet.size.toLocaleString()+' in MI Data ('+S.miDate.size.toLocaleString()+' with survey date)'+(S.mtLoaded?' · '+S.mtMap.size.toLocaleString()+' in Meter Type':'');
     S.prebuilt=false;
     setMini();
     $('uploadPanel').classList.add('collapsed');   // minimise upload window
-    buildNav(); activeView='r1'; renderNav(); renderView();
+    buildNav(); activeView='dash'; renderNav(); renderView();
     toast('Reports generated');
   }catch(err){console.error(err);S._genErr=err;toast('Error: '+err.message);}
   finally{prog.classList.remove('show');$('gen').disabled=false;}
@@ -975,6 +995,7 @@ const R8_NOFILE='Meter Type data is not on the report server yet. Upload the Met
 
 /* ================= NAV + VIEW ================= */
 const VIEWS=[
+  {id:'dash',name:'Dashboard',dash:1},
   {id:'r1',name:'Overall (Div / Category)',hasDiv:1,hasCat:0,hasPCat:1,hasSlab:0,hasDate:1},
   {id:'r2',name:'Faulty Meter',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1},
   {id:'r4',name:'LTMD / NRGP+EVCS >10 KW',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1},
@@ -984,27 +1005,9 @@ const VIEWS=[
   {id:'r8',name:'SM Requirement (Category / Meter Type)',hasDiv:1,hasCat:0,hasSlab:0,hasDate:0,hasReq:1},
   {id:'gc',name:'Government Connection',gc:1},
 ];
-let activeView='r1';const F={};
-const NAV_ICON={"r1": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/></svg>", "r2": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4M12 17h.01\"/></svg>", "r4": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/></svg>", "r5": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/></svg>", "r6": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"9\" y=\"2\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"2\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"16\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8\"/></svg>", "r7": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "r8": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"M12 11h4M12 16h4M8 11h.01M8 16h.01\"/></svg>", "gc": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7\"/><path d=\"m12 2 8 5H4z\"/></svg>"};
-const KPI_ICON={"users": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75\"/></svg>", "check": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/></svg>", "clock": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg>", "trend": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m22 7-8.5 8.5-5-5L2 17\"/><path d=\"M16 7h6v6\"/></svg>", "bars": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 3v18h18\"/><path d=\"M7 16v-4M12 16V8M17 16v-7\"/></svg>"};
-/* KPI cards — display only: counts read from the loaded records, no new calculations */
-function renderKPIs(){
-  const box=$('kpis');if(!box)return;
-  const R=S.recs||[];if(!R.length){box.innerHTML='';return;}
-  let inst=0;const byDiv=new Map();
-  for(const r of R){if(r.replaced)inst++;let d=byDiv.get(r.div);if(!d){d={t:0,i:0};byDiv.set(r.div,d);}d.t++;if(r.replaced)d.i++;}
-  const tot=R.length,pend=tot-inst,pc=tot?inst/tot*100:0,nf=n=>n.toLocaleString('en-IN');
-  const card=(cls,ic,label,val,sub,extra)=>`<div class="kpi ${cls}"><div class="k-top"><span class="k-ic">${KPI_ICON[ic]}</span>${label}</div><div class="k-val">${val}</div>${sub?`<div class="k-sub">${sub}</div>`:''}${extra||''}</div>`;
-  const divs=[...byDiv.entries()].filter(([d])=>d).sort((a,b)=>a[0].localeCompare(b[0]));
-  box.innerHTML=
-    card('navy','users','Total consumers',nf(tot),'In Consumer Master')+
-    card('ok','check','Smart meters installed',nf(inst),'Present in BOM MI Data')+
-    card('warn','clock','Pending replacement',nf(pend),(100-pc).toFixed(2)+'% of consumers')+
-    card('','trend','Installation progress',pc.toFixed(2)+'%','',`<div class="bar"><span style="width:${pc.toFixed(2)}%"></span></div>`)+
-    `<div class="kpi divs"><div class="k-top"><span class="k-ic">${KPI_ICON.bars}</span>Division-wise progress</div>`+
-      divs.map(([d,v])=>{const p=v.t?v.i/v.t*100:0;return `<div class="drow" title="${nf(v.i)} of ${nf(v.t)} installed"><span class="dn">${d}</span><span class="bar"><span style="width:${p.toFixed(2)}%"></span></span><span class="dp">${p.toFixed(1)}%</span></div>`;}).join('')+
-    `</div>`;
-}
+let activeView='dash';const F={};
+const NAV_ICON={"dash": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"9\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"5\" rx=\"1\"/><rect x=\"14\" y=\"12\" width=\"7\" height=\"9\" rx=\"1\"/><rect x=\"3\" y=\"16\" width=\"7\" height=\"5\" rx=\"1\"/></svg>", "r1": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M21.21 15.89A10 10 0 1 1 8 2.83\"/><path d=\"M22 12A10 10 0 0 0 12 2v10z\"/></svg>", "r2": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4M12 17h.01\"/></svg>", "r4": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/></svg>", "r5": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/></svg>", "r6": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"9\" y=\"2\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"2\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><rect x=\"16\" y=\"16\" width=\"6\" height=\"6\" rx=\"1\"/><path d=\"M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8\"/></svg>", "r7": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"18\" rx=\"2\"/><path d=\"M16 2v4M8 2v4M3 10h18\"/></svg>", "r8": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"M12 11h4M12 16h4M8 11h.01M8 16h.01\"/></svg>", "gc": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7\"/><path d=\"m12 2 8 5H4z\"/></svg>"};
+const KPI_ICON={"pin":"<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/></svg>","alert":"<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3\"/><path d=\"M12 9v4M12 17h.01\"/></svg>","zap":"<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M13 2 3 14h9l-1 8 10-12h-9l1-8z\"/></svg>","clip":"<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/><path d=\"M12 11h4M12 16h4M8 11h.01M8 16h.01\"/></svg>","gov":"<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 22h18M6 18v-7M10 18v-7M14 18v-7M18 18v-7\"/><path d=\"m12 2 8 5H4z\"/></svg>","users": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\"/><circle cx=\"9\" cy=\"7\" r=\"4\"/><path d=\"M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75\"/></svg>", "check": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m9 12 2 2 4-4\"/></svg>", "clock": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6l4 2\"/></svg>", "trend": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"m22 7-8.5 8.5-5-5L2 17\"/><path d=\"M16 7h6v6\"/></svg>", "bars": "<svg class=\"i\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M3 3v18h18\"/><path d=\"M7 16v-4M12 16V8M17 16v-7\"/></svg>"};
 
 function buildNav(){}
 function renderNav(){
@@ -1013,7 +1016,7 @@ function renderNav(){
     const el=document.createElement('div');
     el.className='navitem'+(v.id===activeView?' active':'');
     el.title=v.name;
-    el.innerHTML=`<span class="ic">${NAV_ICON[v.id]||NAV_ICON.r1}</span><span class="lbl"><span class="n">${String(i+1).padStart(2,'0')}</span>${v.name}</span>`;
+    el.innerHTML=`<span class="ic">${NAV_ICON[v.id]||NAV_ICON.r1}</span><span class="lbl">${v.name}</span>`;
     el.onclick=()=>{activeView=v.id;renderNav();renderView();if(typeof isMobile==='function'&&isMobile()){closeNav();const m=document.querySelector('main');if(m)m.scrollTop=0;}};
     nl.appendChild(el);
   });
@@ -1052,6 +1055,7 @@ function renderView(){
   const def=VIEWS.find(v=>v.id===activeView);const p=$('tabpanel');p.innerHTML='';
   if(!F[activeView])F[activeView]={div:'ALL',cat:'ALL',slab:'ALL',from:'',to:'',fcats:[]};
   const f=F[activeView];if(!f.fcats)f.fcats=[];if(!f.rcats)f.rcats=[];if(!f.pcats)f.pcats=[];if(!f.rmts)f.rmts=[];if(!f.rload)f.rload='ALL';
+  if(def.dash){renderDash(p);return;}
   if(def.gc){renderGC(p,f);return;}
   const ctrls=document.createElement('div');ctrls.className='controls';
   if(def.hasDiv)ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...S.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;if(def.hasFeederCat)f.fcats=[];renderView();}));
@@ -1322,6 +1326,249 @@ function aoaR8(f){
   return {title:R8_TITLE,sub:scopeSub8(f),header:[h1,h2],body,ncol:h1.length,groupMerges,firstColMergeV:true};
 }
 const TABNAME={r1:'Overall Div-Cat',r2:'Faulty Meter',r4:'LTMD-NRGP over 10KW',r5:'Village Wise',r6:'Feeder Wise',r7:'SM Installed by Date',r8:'SM Requirement',gc:'Government Connection'};
+
+/* ================= DASHBOARD =================
+   Charts for every report. All numbers are read from the reports' own tables
+   (reportAOA0 with default filters: all divisions, all categories, all dates),
+   so the Dashboard always agrees with the report tabs. */
+const DCOL={inst:'#2563eb',pend:'#f59e0b',rep:'#16a34a',navy:'#172554',grid:'#e2e8f0',ink:'#1e293b',soft:'#64748b',
+  slab:['#15803d','#22c55e','#a3e635','#f59e0b','#dc2626'],mt:['#2563eb','#7c3aed','#0891b2','#94a3b8']};
+const DFONT='Inter,Segoe UI,Arial,sans-serif';
+function dashAOA(id){
+  const save=F[id],L0=LEVEL;LEVEL='SDN';
+  F[id]={div:'ALL',cat:'ALL',slab:'ALL',from:'',to:'',fcats:[],rcats:[],pcats:[],rmts:[],rload:'ALL'};
+  try{return reportAOA0(id);}catch(e){console.warn('dashboard',id,e);return null;}
+  finally{if(save===undefined)delete F[id];else F[id]=save;LEVEL=L0;}
+}
+const dNum=v=>typeof v==='number'?v:(+String(v).replace(/[,%]/g,'')||0);
+const dDiv=l=>String(l).replace(/\s+—\s+Total$/,'');
+function buildDash(){
+  if(S._dashFor===S.recs&&S._dash)return S._dash;
+  const D={kpi:{},charts:[]};
+  /* --- Overall (r1) --- */
+  const r1=dashAOA('r1');
+  if(r1){
+    const g=r1.body.find(b=>b.kind==='grand'),n=g.cells.length,T=g.cells.slice(n-4);
+    D.kpi.tot=dNum(T[0]);D.kpi.inst=dNum(T[1]);D.kpi.pend=dNum(T[2]);D.kpi.pct=D.kpi.tot?D.kpi.inst/D.kpi.tot*100:0;
+    const subs=r1.body.filter(b=>b.kind==='subtotal');
+    D.charts.push({id:'c_div',src:'r1',type:'hstack',title:'Division-wise smart meter progress',sub:'Installed vs pending · all categories',
+      cats:subs.map(b=>dDiv(b.cells[0])),series:[{name:'SM Installed',color:DCOL.inst,values:subs.map(b=>dNum(b.cells[b.cells.length-3]))},{name:'Pending',color:DCOL.pend,values:subs.map(b=>dNum(b.cells[b.cells.length-2]))}],pctOf:0});
+    const cats=r1.header[0].filter((h,i)=>i>0&&h&&h!=='Total');
+    const catCells=cats.map((c,k)=>g.cells.slice(1+k*4,1+k*4+4));
+    D.charts.push({id:'c_cat',src:'r1',type:'hstack',title:'Category-wise smart meter progress',sub:'Circle total by tariff category',
+      cats:cats,series:[{name:'SM Installed',color:DCOL.inst,values:catCells.map(c=>dNum(c[1]))},{name:'Pending',color:DCOL.pend,values:catCells.map(c=>dNum(c[2]))}],pctOf:0});
+    const sd=r1.body.filter(b=>b.kind==='data').map(b=>({l:b.cells[0],v:dNum(b.cells[b.cells.length-1])})).sort((a,b)=>b.v-a.v);
+    D.charts.push({id:'c_sdn',src:'r1',type:'hbar',title:'Pending % by sub division',sub:'Highest pending first · all categories',unit:'%',
+      cats:sd.map(x=>x.l),series:[{name:'% Pending',color:DCOL.pend,values:sd.map(x=>x.v)}]});
+  }
+  /* --- Faulty meter (r2) --- */
+  const r2=dashAOA('r2');
+  if(r2){const g=r2.body.find(b=>b.kind==='grand'),subs=r2.body.filter(b=>b.kind==='subtotal'),n=g.cells.length;
+    D.kpi.faultyPend=dNum(g.cells[n-2]);D.kpi.faultyTot=dNum(g.cells[n-4]);
+    D.charts.push({id:'c_faulty',src:'r2',type:'hstack',title:'Faulty meter replacement',sub:'Meter Status = F · division wise',
+      cats:subs.map(b=>dDiv(b.cells[0])),series:[{name:'Replaced',color:DCOL.rep,values:subs.map(b=>dNum(b.cells[b.cells.length-3]))},{name:'Pending',color:DCOL.pend,values:subs.map(b=>dNum(b.cells[b.cells.length-2]))}],pctOf:0});}
+  /* --- LTMD / NRGP+EVCS > 10 KW (r4) --- */
+  const r4=S.noLoad?null:dashAOA('r4');
+  if(r4){const g=r4.body.find(b=>b.kind==='grand'),subs=r4.body.filter(b=>b.kind==='subtotal'),n=g.cells.length;
+    D.kpi.ltmdPend=dNum(g.cells[n-2]);
+    D.charts.push({id:'c_ltmd',src:'r4',type:'hstack',title:'LTMD & NRGP+EVCS above 10 KW',sub:'Installed vs pending · division wise',
+      cats:subs.map(b=>dDiv(b.cells[0])),series:[{name:'SM Installed',color:DCOL.inst,values:subs.map(b=>dNum(b.cells[b.cells.length-3]))},{name:'Pending',color:DCOL.pend,values:subs.map(b=>dNum(b.cells[b.cells.length-2]))}],pctOf:0});}
+  else D.charts.push({id:'c_ltmd',src:'r4',type:'empty',title:'LTMD & NRGP+EVCS above 10 KW',sub:'Installed vs pending · division wise',msg:'The uploaded Consumer Master has no CONTRACT_LOAD column, so this chart cannot be drawn.'});
+  /* --- Village & feeder slabs (r5, r6) --- */
+  const slabNames=VSLABS.map(s=>s.replace(/^\d+\.\s*/,''));
+  for(const [id,cid,title,what] of [['r5','c_vil','Villages by completion slab','villages'],['r6','c_fdr','Feeders by completion slab','feeders']]){
+    const R=dashAOA(id);if(!R)continue;
+    const cnt=slabNames.map(s=>R.body.filter(b=>b.kind==='data'&&b.cells[b.cells.length-1]===s).length);
+    if(id==='r5'){D.kpi.vilDone=cnt[0];D.kpi.vilTot=R.body.filter(b=>b.kind==='data').length;}
+    D.charts.push({id:cid,src:id,type:'vbar',title,sub:'Number of '+what+' in each % installed slab',cats:slabNames,colors:DCOL.slab,
+      series:[{name:'No. of '+what,color:DCOL.inst,values:cnt}]});
+  }
+  /* --- Installation trend (r7: SM installed by date) --- */
+  {const m=new Map();let undated=0;
+   for(const r of S.recs){if(!r.replaced)continue;if(!r.sdate){undated++;continue;}const d=r.sdate,k=d.getFullYear()*100+d.getMonth();m.set(k,(m.get(k)||0)+1);}
+   const keys=[...m.keys()].sort((a,b)=>a-b).slice(-12);
+   const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+   D.charts.push({id:'c_trend',src:'r7',type:'vbar',title:'Smart meters installed per month',sub:'Last 12 months by survey date'+(undated?' · '+undated.toLocaleString('en-IN')+' installed without a survey date not shown':''),
+     cats:keys.map(k=>MN[k%100]+' '+String(Math.floor(k/100)).slice(2)),series:[{name:'Installed',color:DCOL.inst,values:keys.map(k=>m.get(k))}]});}
+  /* --- SM requirement by meter type (r8) --- */
+  const r8=dashAOA('r8');
+  if(r8){const g=r8.body.find(b=>b.kind==='grand'),subs=r8.body.filter(b=>b.kind==='subtotal'),n=g.cells.length;
+    const types=r8.header[1].slice(n-5,n-1);
+    D.kpi.reqPend=dNum(g.cells[n-1]);
+    D.charts.push({id:'c_req',src:'r8',type:'hstack',title:'Pending smart meter requirement by meter type',sub:'Division wise · all categories',
+      cats:subs.map(b=>dDiv(b.cells[0])),series:types.map((t,k)=>({name:t,color:DCOL.mt[k%4],values:subs.map(b=>dNum(b.cells[n-5+k]))}))});}
+  /* --- Government Connection --- */
+  if(S.gc&&!S.gc.error&&S.gc.rows.length){
+    const rows=gcSummary('DIV','ALL'),divs=rows.filter(r=>r.kind==='data'),g=rows.find(r=>r.kind==='grand');
+    D.kpi.gcLiable=g.cells[g.cells.length-1];D.kpi.gcPend=g.cells[2];
+    D.charts.push({id:'c_gc',src:'gc',type:'hstack',title:'Government Connection status',sub:'Already replaced vs pending as on today',
+      cats:divs.map(r=>r.label),series:[{name:'Already Replaced',color:DCOL.rep,values:divs.map(r=>r.cells[1])},{name:'Pending as on Today',color:DCOL.pend,values:divs.map(r=>r.cells[2])}],pctOf:0});
+  }
+  S._dash=D;S._dashFor=S.recs;return D;
+}
+/* ---------- SVG chart drawing (no library) ---------- */
+const dEsc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const dFmt=(v,u)=>u==='%'?(+v).toFixed(2)+'%':Math.round(v).toLocaleString('en-IN');
+function dNice(max){if(max<=0)return 1;const p=Math.pow(10,Math.floor(Math.log10(max))),f=max/p;return (f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p;}
+function svgLegend(series,y){let x=0,s='';series.forEach(se=>{s+=`<rect x="${x}" y="${y-9}" width="11" height="11" rx="2.5" fill="${se.color}"/><text x="${x+16}" y="${y}" font-size="12" fill="${DCOL.soft}">${dEsc(se.name)}</text>`;x+=26+se.name.length*6.6;});return s;}
+function chartSVG(c){
+  const W=640,F0=`font-family="${DFONT}"`;
+  if(c.type==='hstack'||c.type==='hbar'){
+    const n=c.cats.length,rowH=c.type==='hbar'?22:34,LW=c.type==='hbar'?112:120,top=c.series.length>1||c.type==='hstack'?30:8,H=top+n*rowH+26;
+    const tot=c.cats.map((_,i)=>c.series.reduce((a,s)=>a+(s.values[i]||0),0));
+    const max=c.unit==='%'?Math.max(100,...tot):dNice(Math.max(...tot,1)),bw=W-LW-76;
+    let s=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" ${F0}>`;
+    if(c.type==='hstack')s+=`<g transform="translate(${LW},14)">${svgLegend(c.series,0)}</g>`;
+    for(let t=0;t<=4;t++){const x=LW+bw*t/4;s+=`<line x1="${x}" y1="${top-4}" x2="${x}" y2="${top+n*rowH}" stroke="${DCOL.grid}"/><text x="${x}" y="${top+n*rowH+16}" font-size="10.5" fill="${DCOL.soft}" text-anchor="middle">${dFmt(max*t/4,c.unit)}</text>`;}
+    c.cats.forEach((cat,i)=>{const y=top+i*rowH,bh=rowH-(c.type==='hbar'?7:12);let x=LW;
+      s+=`<text x="${LW-8}" y="${y+bh/2+4}" font-size="${c.type==='hbar'?10.5:12}" fill="${DCOL.ink}" text-anchor="end" font-weight="600">${dEsc(cat)}</text>`;
+      c.series.forEach(se=>{const w=bw*(se.values[i]||0)/max;s+=`<rect x="${x}" y="${y}" width="${Math.max(0,w)}" height="${bh}" fill="${se.color}"${x===LW?' rx="3"':''}><title>${dEsc(cat)} · ${dEsc(se.name)}: ${dFmt(se.values[i]||0,c.unit)}</title></rect>`;x+=w;});
+      const lab=c.type==='hstack'&&c.pctOf!==undefined&&tot[i]?dFmt(tot[i])+' · '+(c.series[0].values[i]/tot[i]*100).toFixed(1)+'%':dFmt(tot[i],c.unit);
+      s+=`<text x="${x+6}" y="${y+bh/2+4}" font-size="11" fill="${DCOL.ink}" font-weight="600">${lab}</text>`;});
+    return s+'</svg>';
+  }
+  if(c.type==='vbar'){
+    const n=c.cats.length,H=270,top=22,bot=40,L=48,R=10,ch=H-top-bot,cw=(W-L-R)/n,vals=c.series[0].values,max=dNice(Math.max(...vals,1));
+    let s=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="100%" ${F0}>`;
+    for(let t=0;t<=4;t++){const y=top+ch-ch*t/4;s+=`<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" stroke="${DCOL.grid}"/><text x="${L-6}" y="${y+4}" font-size="10.5" fill="${DCOL.soft}" text-anchor="end">${dFmt(max*t/4)}</text>`;}
+    c.cats.forEach((cat,i)=>{const v=vals[i]||0,h=ch*v/max,bw=Math.min(54,cw*.62),x=L+cw*i+(cw-bw)/2,y=top+ch-h,col=c.colors?c.colors[i%c.colors.length]:c.series[0].color;
+      s+=`<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(0,h)}" rx="3" fill="${col}"><title>${dEsc(cat)}: ${dFmt(v)}</title></rect>`;
+      s+=`<text x="${x+bw/2}" y="${y-5}" font-size="11" font-weight="700" fill="${DCOL.ink}" text-anchor="middle">${dFmt(v)}</text>`;
+      s+=`<text x="${L+cw*i+cw/2}" y="${top+ch+16}" font-size="${n>8?10:11}" fill="${DCOL.soft}" text-anchor="middle">${dEsc(cat)}</text>`;});
+    return s+'</svg>';
+  }
+  return '';
+}
+/* ---------- render ---------- */
+function renderDash(p){
+  if(!S.recs||!S.recs.length){p.innerHTML='<div class="empty">Load the data first.</div>';return;}
+  const D=buildDash(),K=D.kpi,nf=n=>(n||0).toLocaleString('en-IN');
+  const ctrls=document.createElement('div');ctrls.className='controls dashbar';
+  ctrls.innerHTML='<div class="dashtitle"><h3>Smart Meter Dashboard</h3><div class="meta">All divisions · all categories · all dates'+($$asOfText()?' — '+dEsc($$asOfText()):'')+'</div></div>';
+  const dl=document.createElement('div');dl.className='ctrl';const lb=document.createElement('label');lb.textContent='Download';dl.appendChild(lb);
+  const row=document.createElement('div');row.className='dlrow';
+  const mk=(t,ti,fn)=>{const b=document.createElement('button');b.className='btn ghost sm';b.textContent=t;b.title=ti;b.onclick=fn;row.appendChild(b);};
+  mk('Excel','Data behind every chart',()=>exportDashXlsx());mk('PDF','Dashboard with charts, A4 landscape',()=>exportDashPdf());mk('PowerPoint','One slide per chart (editable charts)',()=>exportDashPptx());
+  dl.appendChild(row);ctrls.appendChild(dl);p.appendChild(ctrls);
+  const card=(cls,ic,label,val,sub,extra)=>`<div class="kpi ${cls}"><div class="k-top"><span class="k-ic">${KPI_ICON[ic]}</span>${label}</div><div class="k-val">${val}</div>${sub?`<div class="k-sub">${sub}</div>`:''}${extra||''}</div>`;
+  let h='<div class="kpis dk">'+
+    card('navy','users','Total consumers',nf(K.tot),'In Consumer Master')+
+    card('ok','check','Smart meters installed',nf(K.inst),'Present in BOM MI Data')+
+    card('warn','clock','Pending replacement',nf(K.pend),(100-K.pct).toFixed(2)+'% of consumers')+
+    card('','trend','Installation progress',K.pct.toFixed(2)+'%','',`<div class="bar"><span style="width:${K.pct.toFixed(2)}%"></span></div>`)+
+    '</div><div class="kpis dk2">'+
+    card('warn','alert','Faulty meters pending',K.faultyPend!=null?nf(K.faultyPend):'—',K.faultyTot!=null?'of '+nf(K.faultyTot)+' faulty meters':'')+
+    card('warn','zap','LTMD / NRGP+EVCS >10 KW pending',K.ltmdPend!=null?nf(K.ltmdPend):'—',K.ltmdPend!=null?'Contract load above 10 KW':'CONTRACT_LOAD not in master')+
+    card('ok','pin','Villages 100% completed',K.vilDone!=null?nf(K.vilDone):'—',K.vilTot!=null?'of '+nf(K.vilTot)+' villages':'')+
+    card('navy','gov','Govt connection — final liable',K.gcLiable!=null?nf(K.gcLiable):'—',K.gcPend!=null?nf(K.gcPend)+' pending as on today':'Not uploaded')+
+    '</div><div class="dgrid">';
+  D.charts.forEach(c=>{
+    const v=VIEWS.find(x=>x.id===c.src);
+    h+=`<div class="dcard${c.type==='hbar'?' tall':''}"><div class="dhead"><div><h4>${dEsc(c.title)}</h4><div class="meta">${dEsc(c.sub||'')}</div></div>`+
+       (v?`<button class="dlink" data-go="${c.src}" title="Open the ${dEsc(v.name)} report">${dEsc(v.name)} ›</button>`:'')+'</div>'+
+       (c.type==='empty'?`<div class="empty" style="padding:34px 16px">${dEsc(c.msg)}</div>`:`<div class="dchart" data-chart="${c.id}">${chartSVG(c)}</div>`)+'</div>';});
+  h+='</div>';
+  const holder=document.createElement('div');holder.innerHTML=h;p.appendChild(holder);
+  holder.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{activeView=b.dataset.go;renderNav();renderView();const m=document.querySelector('main');if(m)m.scrollTop=0;});
+}
+function $$asOfText(){const V=S.serverVers;if(V&&V.mi){const d=new Date(V.mi.uploaded_at);d.setDate(d.getDate()-1);
+  return 'Data as of: MI Data '+String(d.getDate()).padStart(2,'0')+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+d.getFullYear();}
+  const a=document.querySelector('.dlall .asof');return a?a.textContent:'';}
+/* ---------- exports ---------- */
+function dashTables(){
+  const D=buildDash(),K=D.kpi;
+  const sheets=[{name:'Summary',rep:{title:'SMART METER DASHBOARD — KEY FIGURES',sub:$$asOfText(),header:[['Item','Value']],ncol:2,
+    body:[['Total consumers',K.tot],['Smart meters installed',K.inst],['Pending replacement',K.pend],['Installation progress',K.pct.toFixed(2)+'%'],
+      ['Faulty meters pending',K.faultyPend??'—'],['LTMD / NRGP+EVCS >10 KW pending',K.ltmdPend??'—'],['Villages 100% completed',K.vilDone??'—'],['Govt connection — final liable',K.gcLiable??'—']].map(c=>({cells:c,kind:'data'}))}}];
+  D.charts.filter(c=>c.type!=='empty').forEach(c=>{
+    const hdr=['',...c.series.map(s=>s.name)];if(c.series.length>1)hdr.push('Total');
+    const body=c.cats.map((cat,i)=>{const v=c.series.map(s=>s.unit==='%'||c.unit==='%'?(+s.values[i]).toFixed(2)+'%':s.values[i]);if(c.series.length>1)v.push(c.series.reduce((a,s)=>a+(s.values[i]||0),0));return {cells:[cat,...v],kind:'data'};});
+    if(c.series.length>1||c.type==='vbar'&&c.unit!=='%'){const t=c.series.map(s=>s.values.reduce((a,b)=>a+(b||0),0));if(c.series.length>1)t.push(t.reduce((a,b)=>a+b,0));body.push({cells:['Total',...t],kind:'grand'});}
+    sheets.push({name:c.title.replace(/[\\\/?*\[\]:]/g,'').slice(0,31),rep:{title:c.title.toUpperCase(),sub:c.sub||'',header:[hdr],ncol:hdr.length,body,colWidths:{1:30}}});});
+  return sheets;
+}
+async function exportDashXlsx(){
+  try{toast('Building dashboard workbook…');await new Promise(r=>setTimeout(r,30));
+    const wb=await buildWorkbook(dashTables());await saveWb(wb,'SmartMeter_Dashboard.xlsx');toast('Dashboard data downloaded (Excel)');}
+  catch(e){console.error(e);toast('Excel export failed: '+e.message);}
+}
+function svgToPng(svgText,scale){
+  return new Promise((res,rej)=>{
+    const vb=svgText.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/),w=+vb[1],h=+vb[2];
+    const img=new Image();img.onload=()=>{const cv=document.createElement('canvas');cv.width=w*scale;cv.height=h*scale;const cx=cv.getContext('2d');
+      cx.fillStyle='#fff';cx.fillRect(0,0,cv.width,cv.height);cx.drawImage(img,0,0,cv.width,cv.height);res({url:cv.toDataURL('image/jpeg',0.9),w,h});};
+    img.onerror=()=>rej(new Error('chart image failed'));
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svgText.replace('width="100%"',`width="${w}" height="${h}"`));
+  });
+}
+async function exportDashPdf(){
+  try{
+    toast('Building dashboard PDF…');const D=buildDash(),K=D.kpi,nf=n=>n==null?'—':(+n).toLocaleString('en-IN');
+    const doc=newDoc(),pw=doc.internal.pageSize.getWidth(),ph=doc.internal.pageSize.getHeight(),M=28;
+    const head=(t)=>{doc.setFillColor(23,37,84);doc.rect(0,0,pw,46,'F');doc.setTextColor(255);doc.setFont('helvetica','bold');doc.setFontSize(15);doc.text(t,M,29);
+      doc.setFont('helvetica','normal');doc.setFontSize(9);doc.text($$asOfText()+'   ·   Baroda O&M Circle',pw-M,29,{align:'right'});
+      doc.setTextColor(150);doc.setFontSize(7.5);doc.text('Prepared by A H Mandanka · Junior Engineer · Baroda O&M Circle Office',M,ph-12);doc.text('Page '+doc.internal.getNumberOfPages(),pw-M,ph-12,{align:'right'});};
+    head('Smart Meter Dashboard');
+    const items=[['Total consumers',nf(K.tot)],['Smart meters installed',nf(K.inst)],['Pending replacement',nf(K.pend)],['Installation progress',K.pct.toFixed(2)+'%'],
+      ['Faulty meters pending',nf(K.faultyPend)],['LTMD/NRGP+EVCS >10 KW pending',nf(K.ltmdPend)],['Villages 100% completed',nf(K.vilDone)],['Govt connection — final liable',nf(K.gcLiable)]];
+    const bw=(pw-2*M-3*12)/4,bh=58;
+    items.forEach((it,i)=>{const x=M+(i%4)*(bw+12),y=64+Math.floor(i/4)*(bh+12);doc.setDrawColor(226,232,240);doc.setFillColor(i<4?239:248,i<4?246:250,i<4?255:252);doc.roundedRect(x,y,bw,bh,6,6,'FD');
+      doc.setTextColor(100,116,139);doc.setFont('helvetica','normal');doc.setFontSize(8.5);doc.text(it[0],x+12,y+18);doc.setTextColor(23,37,84);doc.setFont('helvetica','bold');doc.setFontSize(18);doc.text(it[1],x+12,y+43);});
+    const charts=D.charts.filter(c=>c.type!=='empty');
+    const slotW=(pw-2*M-16)/2,maxImgH=ph-62-26-44-10;let y=64+2*(bh+12)+6;
+    const imgs=[];for(const c of charts)imgs.push(await svgToPng(chartSVG(c),2.2));
+    for(let k=0;k<charts.length;k+=2){
+      const pair=[0,1].filter(o=>k+o<charts.length).map(o=>{const img=imgs[k+o];let w=slotW-20,h=img.h*w/img.w;if(h>maxImgH){h=maxImgH;w=img.w*h/img.h;}return {c:charts[k+o],img,w,h};});
+      const rowH=Math.max(...pair.map(q=>q.h))+44+10;
+      if(y+rowH>ph-26){doc.addPage();head('Smart Meter Dashboard');y=62;}
+      pair.forEach((q,o)=>{const x=M+o*(slotW+16);
+        doc.setDrawColor(226,232,240);doc.setFillColor(255,255,255);doc.roundedRect(x,y,slotW,rowH,6,6,'FD');
+        doc.setTextColor(23,37,84);doc.setFont('helvetica','bold');doc.setFontSize(11);doc.text(q.c.title,x+12,y+18);
+        doc.setTextColor(100,116,139);doc.setFont('helvetica','normal');doc.setFontSize(8);doc.text(doc.splitTextToSize(q.c.sub||'',slotW-24)[0]||'',x+12,y+30);
+        doc.addImage(q.img.url,'JPEG',x+(slotW-q.w)/2,y+40,q.w,q.h,undefined,'FAST');});
+      y+=rowH+12;
+    }
+    doc.save('SmartMeter_Dashboard.pdf');toast('Dashboard downloaded (PDF)');
+  }catch(e){console.error(e);toast('PDF export failed: '+e.message);}
+}
+async function exportDashPptx(){
+  if(typeof PptxGenJS!=='function'){toast('PowerPoint engine is not loaded');return;}
+  try{
+    toast('Building dashboard PowerPoint…');await new Promise(r=>setTimeout(r,30));
+    const D=buildDash(),K=D.kpi,nf=n=>n==null?'—':(+n).toLocaleString('en-IN');
+    const pptx=new PptxGenJS();pptx.layout='LAYOUT_WIDE';pptx.title='Smart Meter Dashboard';pptx.author='A H Mandanka - Junior Engineer - Baroda O&M Circle Office';
+    const NAVY='172554',SOFT='64748B',FONT='Calibri';
+    const frame=(s,title,sub)=>{s.background={color:'F8FAFC'};s.addShape(pptx.ShapeType.rect,{x:0,y:0,w:13.333,h:0.9,fill:{color:NAVY},line:{color:NAVY}});
+      s.addText(title,{x:0.45,y:0.12,w:9.5,h:0.66,fontFace:FONT,fontSize:22,bold:true,color:'FFFFFF',valign:'mid'});
+      s.addText($$asOfText(),{x:9.2,y:0.12,w:3.7,h:0.66,fontFace:FONT,fontSize:11,color:'DBEAFE',align:'right',valign:'mid'});
+      if(sub)s.addText(sub,{x:0.45,y:1.0,w:12.4,h:0.4,fontFace:FONT,fontSize:13,color:SOFT});
+      s.addText('Prepared by A H Mandanka · Junior Engineer · Baroda O&M Circle Office',{x:0.45,y:7.05,w:12.4,h:0.3,fontFace:FONT,fontSize:9,color:'94A3B8'});};
+    const s0=pptx.addSlide();frame(s0,'Smart Meter Dashboard — Baroda O&M Circle','Key figures · all divisions · all categories');
+    const items=[['Total consumers',nf(K.tot)],['Smart meters installed',nf(K.inst)],['Pending replacement',nf(K.pend)],['Installation progress',K.pct.toFixed(2)+'%'],
+      ['Faulty meters pending',nf(K.faultyPend)],['LTMD / NRGP+EVCS >10 KW pending',nf(K.ltmdPend)],['Villages 100% completed',nf(K.vilDone)],['Govt connection — final liable',nf(K.gcLiable)]];
+    items.forEach((it,i)=>{const x=0.45+(i%4)*3.13,y=1.7+Math.floor(i/4)*2.45;
+      s0.addShape(pptx.ShapeType.roundRect,{x,y,w:2.95,h:2.15,fill:{color:i<4?'EFF6FF':'FFFFFF'},line:{color:'E2E8F0'},rectRadius:0.12});
+      s0.addText(it[0],{x:x+0.2,y:y+0.2,w:2.6,h:0.6,fontFace:FONT,fontSize:13,color:SOFT,valign:'top'});
+      s0.addText(it[1],{x:x+0.2,y:y+0.9,w:2.6,h:0.9,fontFace:FONT,fontSize:30,bold:true,color:NAVY,valign:'mid'});});
+    for(const c of D.charts){
+      const s=pptx.addSlide();frame(s,c.title,c.sub);
+      if(c.type==='empty'){s.addText(c.msg,{x:1,y:3,w:11.3,h:1,fontFace:FONT,fontSize:16,color:SOFT,align:'center'});continue;}
+      const data=c.series.map(se=>({name:se.name,labels:c.cats,values:se.values.map(v=>+v||0)}));
+      const horiz=c.type!=='vbar';
+      const opt={x:0.45,y:1.45,w:12.4,h:5.5,barDir:horiz?'bar':'col',barGrouping:c.type==='hstack'?'stacked':'clustered',
+        chartColors:c.colors?c.colors.map(x=>x.slice(1)):c.series.map(se=>se.color.slice(1)),
+        showLegend:c.series.length>1,legendPos:'t',legendFontSize:12,legendFontFace:FONT,
+        catAxisLabelFontSize:c.cats.length>14?9:12,catAxisLabelFontFace:FONT,valAxisLabelFontSize:10,valAxisLabelFontFace:FONT,
+        catAxisOrientation:horiz?'maxMin':'minMax',valGridLine:{color:'E2E8F0',size:0.75},
+        showValue:c.type!=='hstack'||c.series.length<=2,dataLabelFontSize:c.cats.length>14?8:10,dataLabelFontFace:FONT,dataLabelColor:c.type==='hstack'?'FFFFFF':'1E293B',
+        dataLabelFormatCode:c.unit==='%'?'0.00"%"':'#,##0',valAxisLabelFormatCode:c.unit==='%'?'0"%"':'#,##0',barGapWidthPct:c.type==='hbar'?40:60};
+      if(c.colors&&c.series.length===1)opt.chartColors=c.colors.map(x=>x.slice(1));
+      if(c.type==='vbar'&&c.colors)opt.varyColors=true;
+      s.addChart(pptx.charts.BAR,data,opt);
+    }
+    await pptx.writeFile({fileName:'SmartMeter_Dashboard.pptx'});toast('Dashboard downloaded (PowerPoint)');
+  }catch(e){console.error(e);toast('PowerPoint export failed: '+e.message);}
+}
 
 /* ================= GOVERNMENT CONNECTION =================
    Mirrors the Government Connection workbook: the List sheet plus Summary-DIV and
@@ -2439,8 +2686,8 @@ function loadFromSheets(){
       $('report-area').style.display='block';
       $('cm-count').style.display='inline-block';$('cm-count').textContent=S.recs.length.toLocaleString('en-IN')+' consumers';
       $('mi-count').style.display='inline-block';$('mi-count').textContent=S.miSet.size.toLocaleString('en-IN')+' in MI Data';
-      buildNav();if(!VIEWS.some(v=>v.id===activeView))activeView='r1';renderNav();renderView();
-      stampAsOf(S.serverVers);renderKPIs();
+      buildNav();if(!VIEWS.some(v=>v.id===activeView))activeView='dash';renderNav();renderView();
+      stampAsOf(S.serverVers);
     }catch(e){console.error(e);showFail({cm:'Build error: '+(e&&e.message||e)});}
     finally{finish();}
   };
