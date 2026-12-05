@@ -1677,7 +1677,7 @@ function renderGC(p,f){
   const hint=document.createElement('div');hint.className='mobhint';hint.textContent='Tip: swipe the table sideways to see all columns. The first column stays fixed.';p.appendChild(hint);
   const nf=n=>(n||0).toLocaleString('en-IN');
   const scope=f.div==='ALL'?'All Divisions':f.div;
-  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) marked <b>Pending</b> in Final Remarks are now present in BOM MI Data and are counted as <b>Replaced</b>. Entries that are not Pending (e.g. Not Required to be Replaced, Consumer PDC) are kept as written.</div>`;
+  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) now present in BOM MI Data are counted as <b>Replaced</b> (both columns set to Replaced): those with Final Remarks <b>Pending</b>, and those under <i>Meter Not On Site, Meter Replaced MI Pending, Connection -Non-Use, Connection Permanent Lock</i> or <i>No Network</i>. All other entries (e.g. Consumer PDC, Non Govt) are kept as written.</div>`;
   h+=f.glvl==='SDN'
     ?gcTableHTML('Government Connection — Sub Division wise Summary',scope,'Name of Sub Division',gcSummary('SDN',f.div))
     :gcTableHTML('Government Connection Summary — Division wise',scope,'Name of Division',gcSummary('DIV',f.div));
@@ -2551,6 +2551,8 @@ function W_main(){
     if(T.gc&&T.gc.n){const X=T.gc;
       const iCn=findCol(X,['consumer_no','consumer number','consumer no']),iM=findCol(X,['remarks for not replaced']),iN=findCol(X,['final remarks']);
       if(iCn>=0&&iM>=0&&iN>=0){
+        /* these "Remarks for Not Replaced" entries also become Replaced once the consumer is in MI Data */
+        const GC_MI_M=new Set(['meter not on site','meter replaced, mi pending','connection -non-use','connection permanent lock','no network']);
         const byKey=new Map();for(const [c,d] of miDate){const k=cnKey(c);if(!byKey.has(k)||(!byKey.get(k)&&d))byKey.set(k,d);}
         const rows=[],auto=[],sd=[],om=[],on=[];let upd=0,inMi=0;
         for(let i=0;i<X.n;i++){
@@ -2558,7 +2560,7 @@ function W_main(){
           let d=miDate.get(cn);if(d===undefined)d=byKey.get(cnKey(cn));
           let a=0,m0='',n0='';
           if(d!==undefined){inMi++;
-            if(norm(row[iN]).toLowerCase()==='pending'){m0=row[iM];n0=row[iN];row[iM]='Replaced';row[iN]='Replaced';a=1;upd++;}}
+            if(norm(row[iN]).toLowerCase()==='pending'||GC_MI_M.has(norm(row[iM]).toLowerCase().replace(/\s+/g,' '))){m0=row[iM];n0=row[iN];row[iM]='Replaced';row[iN]='Replaced';a=1;upd++;}}
           rows.push(row);auto.push(a);sd.push(d||0);om.push(m0);on.push(n0);
         }
         gc={hdr:X.hdr,rows,auto,sdate:sd,origM:om,origN:on,updated:upd,inMi};
