@@ -1673,6 +1673,9 @@ function renderGC(p,f){
   mk('Excel','This summary as Excel',()=>exportOneXlsx('gc'));
   mk('PDF','This summary, A4 landscape',()=>exportOnePdf('gc'));
   mk('Pending list','Consumers whose Final Remarks is still Pending (selected division)',()=>exportGCList('pending'));
+  mk('MI Pending list','Remarks for Not Replaced = Meter Replaced, MI Pending (selected division)',()=>exportGCList('mipend'));
+  mk('Non-Use list','Remarks for Not Replaced = Connection -Non-Use (selected division)',()=>exportGCList('nonuse'));
+  mk('Meter Not On Site list','Remarks for Not Replaced = Meter Not On Site (selected division)',()=>exportGCList('notonsite'));
   dl.appendChild(row);ctrls.appendChild(dl);p.appendChild(ctrls);
   const hint=document.createElement('div');hint.className='mobhint';hint.textContent='Tip: swipe the table sideways to see all columns. The first column stays fixed.';p.appendChild(hint);
   const nf=n=>(n||0).toLocaleString('en-IN');
@@ -1719,13 +1722,18 @@ async function exportGCWorkbook(){
 async function exportGCList(kind){
   if(!S.gc||S.gc.error){toast('Government Connection data is not loaded');return;}
   const f=F.gc||{div:'ALL'};
-  let L;
-  if(kind==='pending'){L=S.gc.rows.filter(x=>x.N==='PENDING');if(f.div!=='ALL')L=L.filter(x=>x.div===gcUp(f.div));}
-  else L=gcFiltered(f);
+  /* which consumers each list holds — after the MI Data update, so consumers already in MI Data are not listed */
+  const LISTS={pending:{sheet:'Pending',file:'Pending',test:x=>x.N==='PENDING'},
+    mipend:{sheet:'MI Pending',file:'MI_Pending',test:x=>x.M==='METER REPLACED, MI PENDING'},
+    nonuse:{sheet:'Connection Non-Use',file:'Connection_Non-Use',test:x=>x.M==='CONNECTION -NON-USE'},
+    notonsite:{sheet:'Meter Not On Site',file:'Meter_Not_On_Site',test:x=>x.M==='METER NOT ON SITE'}};
+  const K=LISTS[kind];
+  let L=K?S.gc.rows.filter(K.test):gcFiltered(f);
+  if(K&&f.div!=='ALL')L=L.filter(x=>x.div===gcUp(f.div));
   if(!L.length){toast('No consumers for this selection');return;}
-  const wb=new ExcelJS.Workbook();gcListSheet(wb,kind==='pending'?'Pending':'List',L);
+  const wb=new ExcelJS.Workbook();gcListSheet(wb,K?K.sheet:'List',L);
   const tag=(f.div!=='ALL'?f.div:'').replace(/[^\w]+/g,'-');
-  await saveWb(wb,'Govt_Connection_'+(kind==='pending'?'Pending':'List')+(tag?'_'+tag:'')+'.xlsx');
+  await saveWb(wb,'Govt_Connection_'+(K?K.file:'List')+(tag?'_'+tag:'')+'.xlsx');
   toast(L.length.toLocaleString('en-IN')+' consumers exported');
 }
 
