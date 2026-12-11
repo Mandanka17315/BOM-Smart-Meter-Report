@@ -887,11 +887,15 @@ function buildR2(recs,divFilter,from,to){
   return {rows:R.rows,hasData:recs.some(r=>r.ms==='F'),dated:!!(from||to)};
 }
 function installedIn(rec,from,to){return dateWin(from,to)(rec);}
-function buildR7(recs,divFilter,from,to){
-  const inP=dateWin(from,to);
-  const R=aggGroup(recs,divFilter,()=>true,(a,r)=>{if(inP(r)){inc(a,r.cat);inc(a,'Total');}},
-    a=>{const o={};for(const c of CATS)o[c]=a[c]||0;o['Total']=a['Total']||0;return o;});
-  return {rows:R.rows,grand:R.g['Total']||0};
+function buildR7(recs,divFilter,from,to,f){
+  f=f||{};const inP=dateWin(from,to),pass=r7Pass(f);
+  const cats=r7Cats(f),mts=S.mtLoaded?r7Mts(f):[];
+  const R=aggGroup(recs,divFilter,r=>pass(r)&&inP(r),
+    (a,r)=>{inc(a,r.cat+'\u0001T');inc(a,'Total\u0001T');if(mts.length){inc(a,r.cat+'\u0001'+r.mtype);inc(a,'Total\u0001'+r.mtype);}},
+    a=>{const o={};for(const c of [...cats,'Total']){o[c]={};for(const m of mts)o[c][m]=a[c+'\u0001'+m]||0;o[c]['Total']=a[c+'\u0001T']||0;}return o;});
+  const groups=cats.length>1?[...cats,'Total']:cats.slice();
+  const subs=mts.length>1?[...mts,'Total']:(mts.length?mts.slice():['Total']);
+  return {rows:R.rows,groups,subs,grand:R.g['Total\u0001T']||0};
 }
 function buildR8(recs,divFilter,cats,mts,gt10,faulty){
   const cs=new Set(cats),ms=new Set(mts);
@@ -994,6 +998,20 @@ function scopeSub8(f){
   b.push('Meter Type: '+((f.rmts&&f.rmts.length)?f.rmts.join(', '):'All'));
   return b.join(' · ');
 }
+/* ---- r7 (SM Installed by Date): Category + Type of Meter selections ---- */
+let _r7MtCache=null,_r7MtRecs=null;
+function r7MtAll(){if(!S.mtLoaded)return[];if(_r7MtRecs!==S.recs){_r7MtRecs=S.recs;_r7MtCache=mtypeOrder(S.recs.filter(r=>r.replaced).map(r=>r.mtype));}return _r7MtCache;}
+function r7Cats(f){return (f.icats&&f.icats.length)?CATS.filter(c=>f.icats.includes(c)):CATS.slice();}
+function r7Mts(f){const all=r7MtAll();return (f.imts&&f.imts.length)?all.filter(m=>f.imts.includes(m)):all.slice();}
+function r7Pass(f){const cs=new Set(r7Cats(f));const useMt=S.mtLoaded,ms=new Set(r7Mts(f));return r=>cs.has(r.cat)&&(!useMt||ms.has(r.mtype));}
+function scopeSub7(f,from,to){
+  const rangeTxt=(!from&&!to)?'All dates (entire MI Data)':((from?from.toLocaleDateString('en-GB'):'start')+' to '+(to?to.toLocaleDateString('en-GB'):'today'));
+  const b=[f.div==='ALL'?'All Divisions':f.div];if(isDivLevel())b.push('Division level');b.push(rangeTxt);
+  b.push('Category: '+((f.icats&&f.icats.length)?r7Cats(f).join(', '):'All'));
+  if(S.mtLoaded)b.push('Meter Type: '+((f.imts&&f.imts.length)?r7Mts(f).join(', '):'All'));
+  return b.join(' · ');
+}
+const R7_TITLE='Smart Meters Installed by Date — Sub-division, Category & Meter Type wise';
 const R8_TITLE='Smart Meter Requirement (Pending) — Sub-division, Category & Meter Type wise';
 const R8_NOFILE='Meter Type data is not on the report server yet. Upload the Meter Type file from <b>Upload data</b>, then click <b>Reload latest data</b>.';
 
@@ -1005,7 +1023,7 @@ const VIEWS=[
   {id:'r4',name:'LTMD / NRGP+EVCS >10 KW',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1},
   {id:'r5',name:'Village Wise',hasDiv:1,hasCat:0,hasSlab:1,hasDate:0},
   {id:'r6',name:'Feeder Wise',hasDiv:1,hasCat:0,hasSlab:1,hasDate:0,hasFeederCat:1},
-  {id:'r7',name:'SM Installed by Date',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1},
+  {id:'r7',name:'SM Installed by Date',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1,hasInst:1},
   {id:'r8',name:'SM Requirement (Category / Meter Type)',hasDiv:1,hasCat:0,hasSlab:0,hasDate:0,hasReq:1},
   {id:'gc',name:'Government Connection',gc:1},
 ];
@@ -1066,6 +1084,9 @@ function renderView(){
   if(def.hasDiv)ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...S.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;if(def.hasFeederCat)f.fcats=[];renderView();}));
   ctrls.appendChild(ctrlSelect('Level',[{v:'SDN',t:'Sub Division level'},{v:'DIV',t:'Division level'}],LEVEL,v=>{LEVEL=v;renderView();}));
   if(def.hasReq){if(!f.rms)f.rms='ALL';ctrls.appendChild(ctrlSelect('Meter Status',[{v:'ALL',t:'All pending'},{v:'F',t:'Faulty meters only'}],f.rms,v=>{f.rms=v;renderView();}));ctrls.appendChild(ctrlSelect('Contract Load',[{v:'ALL',t:'All connections'},{v:'GT10',t:'LTMD & NRGP+EVCS > 10 KW'}],f.rload,v=>{f.rload=v;if(v==='GT10')f.rcats=f.rcats.filter(c=>['LTMD','NRGP+EVCS'].includes(c));renderView();}));ctrls.appendChild(ctrlMulti('Category',r8CatBase(f),f.rcats,sel=>{f.rcats=sel;renderView();},'All categories'));ctrls.appendChild(ctrlMulti('Type of Meter',S.mtTypes,f.rmts,sel=>{f.rmts=sel;renderView();},'All meter types'));}
+  if(def.hasInst){if(!f.icats)f.icats=[];if(!f.imts)f.imts=[];
+    ctrls.appendChild(ctrlMulti('Category',CATS,f.icats,sel=>{f.icats=sel;renderView();},'All categories'));
+    if(S.mtLoaded)ctrls.appendChild(ctrlMulti('Type of Meter',r7MtAll(),f.imts,sel=>{f.imts=sel;renderView();},'All meter types'));}
   if(def.hasPCat)ctrls.appendChild(ctrlMulti('Category (for Pending list)',CATS,f.pcats,sel=>{f.pcats=sel;renderView();},'All categories'));
   if(def.hasSlab)ctrls.appendChild(ctrlSelect('Slab',[{v:'ALL',t:'All Slabs'},...VSLABS.map(s=>({v:s,t:s}))],f.slab,v=>{f.slab=v;renderView();}));
   if(def.hasFeederCat){const cats=feederCats(S.recs,f.div);ctrls.appendChild(ctrlMulti('Feeder Category',cats,f.fcats,sel=>{f.fcats=sel;renderView();}));}
@@ -1184,19 +1205,30 @@ function r6html(f){
 
 /* Report 7 — SM installed within a date range, category columns, grouped */
 function r7html(f,from,to){
-  const d=buildR7(S.recs,f.div,from,to);
-  const rangeTxt=(!from&&!to)?'All dates (entire MI Data)':((from?from.toLocaleDateString('en-GB'):'start')+' to '+(to?to.toLocaleDateString('en-GB'):'today'));
-  let h=reportHeading('Smart Meters Installed by Date — Sub-division &amp; Category wise',(f.div==='ALL'?'All Divisions':f.div)+' · '+rangeTxt);
-  h+=`<div class="note">Counts smart meters whose <b>MI survey date</b> falls in the selected range. Pick a single day (same from &amp; to) or a period. Leave both blank to count all installed meters.</div>`;
+  const d=buildR7(S.recs,f.div,from,to,f);
+  let h=reportHeading(R7_TITLE,scopeSub7(f,from,to));
+  h+=`<div class="note">Counts smart meters whose <b>MI survey date</b> falls in the selected range. Pick a single day (same from &amp; to) or a period. Leave both blank to count all installed meters. Use <b>Category</b> and <b>Type of Meter</b> to narrow the count; leave them unselected to include all. Meter type is looked up by Consumer No from the Meter Type file.</div>`;
+  if(!S.mtLoaded)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc">Meter Type data is not on the report server yet, so the meter type split is not shown. Upload the Meter Type file from <b>Upload data</b>, then click <b>Reload latest data</b>.</div>`;
+  const pass=r7Pass(f);
   if(from||to){
-    const noDate=S.recs.filter(r=>r.replaced&&!r.sdate&&(f.div==='ALL'||eqDiv(r.div,f.div))).length;
+    const noDate=S.recs.filter(r=>r.replaced&&!r.sdate&&pass(r)&&(f.div==='ALL'||eqDiv(r.div,f.div))).length;
     if(noDate>0)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc"><b>${noDate.toLocaleString()}</b> installed meter(s) in this scope have no survey date in MI Data and cannot be placed in a date range — excluded while a date filter is active, included when both dates are blank.</div>`;
   }
+  if(S.mtLoaded){
+    const na=S.recs.filter(r=>r.mtype===MT_NA&&pass(r)&&installedIn(r,from,to)&&(f.div==='ALL'||eqDiv(r.div,f.div))).length;
+    if(na>0)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc"><b>${na.toLocaleString()}</b> installed meter(s) in this scope have no meter type in the Meter Type file and are shown under <b>${MT_NA}</b>.</div>`;
+  }
+  if(d.grand===0)return h+'<div class="empty">No smart meters installed in this date range for this selection.</div>';
+  const k=d.subs.length;
   h+='<div class="tablescroll"><table class="rpt"><thead>';
-  h+='<tr><th class="l">Sub-division</th>'+CATS.map(c=>`<th>${c}</th>`).join('')+'<th>Total Installed</th></tr></thead><tbody>';
-  d.rows.forEach(r=>{h+=`<tr class="${cls(r.kind)}"><td class="l">${r.label}</td>`+[...CATS,'Total'].map(c=>`<td>${r.cells[c]}</td>`).join('')+'</tr>';});
+  if(k>1){
+    h+='<tr><th class="l" rowspan="2">Sub-division</th>'+d.groups.map(g=>`<th class="grp" colspan="${k}">${g==='Total'?'Total Installed':g}</th>`).join('')+'</tr>';
+    h+='<tr>'+d.groups.map(()=>d.subs.map(m=>`<th>${m}</th>`).join('')).join('')+'</tr></thead><tbody>';
+  }else{
+    h+='<tr><th class="l">Sub-division</th>'+d.groups.map(g=>`<th>${g==='Total'?'Total Installed':g}${S.mtLoaded&&d.subs[0]!=='Total'?'<br>'+d.subs[0]:''}</th>`).join('')+'</tr></thead><tbody>';
+  }
+  d.rows.forEach(r=>{h+=`<tr class="${cls(r.kind)}"><td class="l">${r.label}</td>`+d.groups.map(g=>d.subs.map(m=>`<td>${r.cells[g][m]}</td>`).join('')).join('')+'</tr>';});
   h+='</tbody></table></div>';
-  if(d.grand===0)h+='<div class="empty">No smart meters installed in this date range for this scope.</div>';
   return h;
 }
 
@@ -1315,10 +1347,21 @@ function aoaR6Summary(f){
   return {title:'Feeder Wise — Summary (feeders by slab)',sub:scopeSub(f),header:[dl?['Division',...slabH,'Total Feeders']:['Division','Sub Division',...slabH,'Total Feeders']],body,ncol:(dl?1:2)+VSLABS.length+1};
 }
 function aoaR7(f,from,to){
-  const d=buildR7(S.recs,f.div,from,to);
-  const rangeTxt=(!from&&!to)?'All dates':((from?from.toLocaleDateString('en-GB'):'start')+' to '+(to?to.toLocaleDateString('en-GB'):'today'));
-  const body=d.rows.map(r=>({cells:[r.label,...CATS.map(c=>r.cells[c]),r.cells['Total']],kind:r.kind}));
-  return {title:'Smart Meters Installed by Date — Sub-division & Category wise',sub:(f.div==='ALL'?'All Divisions':f.div)+' · '+rangeTxt,header:[['Sub-division',...CATS,'Total Installed']],body,ncol:CATS.length+2};
+  const d=buildR7(S.recs,f.div,from,to,f);
+  const k=d.subs.length;
+  let header,groupMerges=[];
+  if(k>1){
+    const h1=['Sub-division'],h2=[''];
+    d.groups.forEach(g=>{h1.push(g==='Total'?'Total Installed':g);for(let i=1;i<k;i++)h1.push('');d.subs.forEach(m=>h2.push(m));});
+    header=[h1,h2];let c=1;d.groups.forEach(()=>{groupMerges.push({r:0,c,span:k});c+=k;});
+  }else{
+    const one=S.mtLoaded&&d.subs[0]!=='Total'?' ('+d.subs[0]+')':'';
+    header=[['Sub-division',...d.groups.map(g=>(g==='Total'?'Total Installed':g)+one)]];
+  }
+  const body=d.rows.map(r=>{const c=[r.label];d.groups.forEach(g=>d.subs.forEach(m=>c.push(r.cells[g][m])));return{cells:c,kind:r.kind};});
+  const R={title:R7_TITLE,sub:scopeSub7(f,from,to),header,body,ncol:header[0].length};
+  if(k>1){R.groupMerges=groupMerges;R.firstColMergeV=true;}
+  return R;
 }
 function aoaR8(f){
   if(!S.mtLoaded)return null;
@@ -1836,7 +1879,7 @@ function pendingRecs(id){
   const f=F[id]||{div:'ALL',cat:'ALL',slab:'ALL',from:'',to:'',fcats:[]};
   const from=inputDate(f.from),to=inputDate(f.to);
   if(id==='r7'){ // installed within date range (not a pending report)
-    let list=S.recs.filter(r=>installedIn(r,from,to));
+    const pass=r7Pass(f);let list=S.recs.filter(r=>installedIn(r,from,to)&&pass(r));
     if(f.div&&f.div!=='ALL')list=list.filter(r=>eqDiv(r.div,f.div));
     return list;
   }
@@ -1874,7 +1917,8 @@ async function exportPendingList(id){
   }else{
     cols=S.cmCols&&S.cmCols.length?S.cmCols:['CONSUMER_NO'];
     if(id==='r8'){if(!S.mtLoaded){toast('Load the Meter Type file first');return;}cols=[...cols,'Meter Type'];}
-    val=(r,c)=>(id==='r8'&&c==='Meter Type')?r.mtype:r.raw[c];
+    if(id==='r7'&&S.mtLoaded&&!cols.includes('Meter Type'))cols=[...cols,'Meter Type'];
+    val=(r,c)=>((id==='r8'||id==='r7')&&c==='Meter Type')?r.mtype:r.raw[c];
   }
   const wb=new ExcelJS.Workbook();const ws=wb.addWorksheet(isInst?'Installed List':'Pending List',{
     pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,paperSize:9,margins:{left:0.3,right:0.3,top:0.5,bottom:0.5,header:0.2,footer:0.2}}
@@ -1885,7 +1929,8 @@ async function exportPendingList(id){
   list.forEach(r=>{const row=ws.addRow(cols.map(c=>val(r,c)));row.eachCell(c=>{c.border=bdr();c.alignment={horizontal:'center'};});});
   ws.columns.forEach((c,i)=>{c.width=cols[i]&&cols[i].length>14?cols[i].length+2:14;});
   ws.pageSetup.printTitlesRow='1:1';
-  const catTag=(id==='r1'&&F[id]&&F[id].pcats&&F[id].pcats.length)?'_'+F[id].pcats.join('_').replace(/[^\w]+/g,'-'):'';
+  let catTag=(id==='r1'&&F[id]&&F[id].pcats&&F[id].pcats.length)?'_'+F[id].pcats.join('_').replace(/[^\w]+/g,'-'):'';
+  if(id==='r7'&&F[id]){const t=[...(F[id].icats||[]),...(F[id].imts||[])];if(t.length)catTag='_'+t.join('_').replace(/[^\w]+/g,'-');}
   await saveWb(wb,(isInst?'Installed_List_':'Pending_List_')+TABNAME[id].replace(/[^\w]+/g,'_')+catTag+'.xlsx');
   toast(list.length.toLocaleString()+' '+word+' consumers exported');
 }
