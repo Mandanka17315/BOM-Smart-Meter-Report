@@ -580,7 +580,12 @@ function validDMY(dt,d,mo,y){return dt.getDate()===d&&dt.getMonth()===mo-1&&dt.g
 
 /* ---- Meter Type (consumer no -> 1 Ph / 3 Ph / CT Operation) ---- */
 const MT_NA='Not Available';
-const MT_ORDER=['1 Ph','3 Ph','CT Operation'];
+const MT_ORDER=['1 Ph','3 Ph','40-200 Amp','CT Operation'];
+/* one spelling per meter type, so "40-200 AMP", "40 - 200 Amp" or "ct operation" are not split into separate columns */
+function mtCanon(v){const t=norm(v).replace(/\s+/g,' ');if(!t)return t;const c=t.toLowerCase().replace(/\s+/g,'');
+  if(/^40-?(to)?200(a|amp|amps|ampere)?$/.test(c))return'40-200 Amp';
+  for(const m of MT_ORDER)if(m.toLowerCase().replace(/\s+/g,'')===c)return m;
+  return t;}
 /* consumer-no key for matching across files (trim + drop leading zeros) */
 function cnKey(v){const t=norm(v);return /^\d+$/.test(t)?t.replace(/^0+(?=\d)/,''):t;}
 function mtypeOrder(list){const set=new Set(list);const out=MT_ORDER.filter(m=>set.has(m));[...set].filter(m=>!MT_ORDER.includes(m)&&m!==MT_NA).sort().forEach(m=>out.push(m));if(set.has(MT_NA))out.push(MT_NA);return out;}
@@ -739,7 +744,7 @@ $('gen').addEventListener('click',async()=>{
       const mcn=fc(['consumer_no','consumer number','consumer no','consumerno'])||'CONSUMER_NO';
       const mty=fc(['meter type','meter_type','metertype','type of meter'])||'Meter Type';
       const mm=new Map();
-      for(const r of mtRows){const k=cnKey(r[mcn]);if(!k)continue;const t=norm(r[mty]).replace(/\s+/g,' ');if(t)mm.set(k,t);else if(!mm.has(k))mm.set(k,'');}
+      for(const r of mtRows){const k=cnKey(r[mcn]);if(!k)continue;const t=mtCanon(r[mty]);if(t)mm.set(k,t);else if(!mm.has(k))mm.set(k,'');}
       S.mtMap=mm;S.mtLoaded=true;
     }
     pt.textContent='Reading Consumer Master…';await new Promise(r=>setTimeout(r,20));
@@ -1011,6 +1016,37 @@ function scopeSub7(f,from,to){
   if(S.mtLoaded)b.push('Meter Type: '+((f.imts&&f.imts.length)?r7Mts(f).join(', '):'All'));
   return b.join(' · ');
 }
+/* ---- CT Coil Requirement ----
+   Pending (not in MI Data) consumers with a CT Operation or 40-200 Amp meter.
+   CT ratio by contract load: 40 to 60 → 100/5 A · above 60 to 100 → 200/5 A · above 100 to 150 → 300/5 A.
+   Loads below 40 or above 150 are not covered by these rules and are reported separately. */
+const CT_TYPES=['CT Operation','40-200 Amp'];
+const CT_COILS=['100/5 A','200/5 A','300/5 A'];
+const CT_PER_SET=3;   // one CT coil per phase
+function ctCoil(load){const l=+load||0;if(l>=40&&l<=60)return'100/5 A';if(l>60&&l<=100)return'200/5 A';if(l>100&&l<=150)return'300/5 A';return l<40?'Load below 40':'Load above 150';}
+function ctCats(f){return (f.ccats&&f.ccats.length)?CATS.filter(c=>f.ccats.includes(c)):CATS.slice();}
+function ctMts(f){return (f.cmts&&f.cmts.length)?CT_TYPES.filter(m=>f.cmts.includes(m)):CT_TYPES.slice();}
+/* every pending CT / 40-200 Amp consumer in scope, whatever the load */
+function ctScope(f){const cs=new Set(ctCats(f)),ms=new Set(ctMts(f));
+  return r=>!r.replaced&&ms.has(r.mtype)&&cs.has(r.cat)&&(f.div==='ALL'||!f.div||eqDiv(r.div,f.div));}
+function scopeSubCT(f){const b=[f.div==='ALL'?'All Divisions':f.div];if(isDivLevel())b.push('Division level');
+  b.push('Category: '+((f.ccats&&f.ccats.length)?ctCats(f).join(', '):'All'));
+  b.push('Meter Type: '+ctMts(f).join(', '));return b.join(' · ');}
+function buildCT(recs,f){
+  const mts=ctMts(f),cs=new Set(ctCats(f)),ms=new Set(mts);
+  const R=aggGroup(recs,f.div||'ALL',r=>!r.replaced&&ms.has(r.mtype)&&cs.has(r.cat)&&CT_COILS.includes(ctCoil(r.load)),
+    (a,r)=>{const k=ctCoil(r.load);inc(a,r.mtype+'\u0001'+k);inc(a,r.mtype+'\u0001T');inc(a,'Total\u0001'+k);inc(a,'Total\u0001T');},
+    a=>{const o={};for(const g of [...mts,'Total']){o[g]={};for(const k of CT_COILS)o[g][k]=a[g+'\u0001'+k]||0;o[g]['Total']=a[g+'\u0001T']||0;}return o;});
+  const groups=mts.length>1?[...mts,'Total']:mts.slice();
+  const subs=[...CT_COILS,'Total'];
+  /* ratio-wise summary with coil count */
+  const g=R.g,sum=CT_COILS.map(k=>{const row={ratio:k,sets:{}};let t=0;for(const m of mts){const v=g[m+'\u0001'+k]||0;row.sets[m]=v;t+=v;}row.total=t;row.coils=t*CT_PER_SET;return row;});
+  const tot={ratio:'Total',sets:{},total:0,coils:0};for(const m of mts){tot.sets[m]=sum.reduce((a,x)=>a+x.sets[m],0);}tot.total=sum.reduce((a,x)=>a+x.total,0);tot.coils=tot.total*CT_PER_SET;
+  /* consumers outside the load bands */
+  const inS=ctScope(f);let below=0,above=0;for(const r of recs){if(!inS(r))continue;const k=ctCoil(r.load);if(k==='Load below 40')below++;else if(k==='Load above 150')above++;}
+  return {rows:R.rows,groups,subs,mts,grand:g['Total\u0001T']||0,summary:[...sum,tot],below,above};
+}
+const CT_TITLE='CT Coil Requirement — Pending CT Operated & 40-200 Amp Meters';
 const R7_TITLE='Smart Meters Installed by Date — Sub-division, Category & Meter Type wise';
 const R8_TITLE='Smart Meter Requirement (Pending) — Sub-division, Category & Meter Type wise';
 const R8_NOFILE='Meter Type data is not on the report server yet. Upload the Meter Type file from <b>Upload data</b>, then click <b>Reload latest data</b>.';
@@ -1025,6 +1061,7 @@ const VIEWS=[
   {id:'r6',name:'Feeder Wise',hasDiv:1,hasCat:0,hasSlab:1,hasDate:0,hasFeederCat:1},
   {id:'r7',name:'SM Installed by Date',hasDiv:1,hasCat:0,hasSlab:0,hasDate:1,hasInst:1},
   {id:'r8',name:'SM Requirement (Category / Meter Type)',hasDiv:1,hasCat:0,hasSlab:0,hasDate:0,hasReq:1},
+  {id:'ct',name:'CT Coil Requirement',hasDiv:1,hasCat:0,hasSlab:0,hasDate:0,hasCT:1},
   {id:'gc',name:'Government Connection',gc:1},
 ];
 let activeView='dash';const F={};
@@ -1084,6 +1121,9 @@ function renderView(){
   if(def.hasDiv)ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...S.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;if(def.hasFeederCat)f.fcats=[];renderView();}));
   ctrls.appendChild(ctrlSelect('Level',[{v:'SDN',t:'Sub Division level'},{v:'DIV',t:'Division level'}],LEVEL,v=>{LEVEL=v;renderView();}));
   if(def.hasReq){if(!f.rms)f.rms='ALL';ctrls.appendChild(ctrlSelect('Meter Status',[{v:'ALL',t:'All pending'},{v:'F',t:'Faulty meters only'}],f.rms,v=>{f.rms=v;renderView();}));ctrls.appendChild(ctrlSelect('Contract Load',[{v:'ALL',t:'All connections'},{v:'GT10',t:'LTMD & NRGP+EVCS > 10 KW'}],f.rload,v=>{f.rload=v;if(v==='GT10')f.rcats=f.rcats.filter(c=>['LTMD','NRGP+EVCS'].includes(c));renderView();}));ctrls.appendChild(ctrlMulti('Category',r8CatBase(f),f.rcats,sel=>{f.rcats=sel;renderView();},'All categories'));ctrls.appendChild(ctrlMulti('Type of Meter',S.mtTypes,f.rmts,sel=>{f.rmts=sel;renderView();},'All meter types'));}
+  if(def.hasCT){if(!f.ccats)f.ccats=[];if(!f.cmts)f.cmts=[];
+    ctrls.appendChild(ctrlMulti('Category',CATS,f.ccats,sel=>{f.ccats=sel;renderView();},'All categories'));
+    ctrls.appendChild(ctrlMulti('Type of Meter',CT_TYPES,f.cmts,sel=>{f.cmts=sel;renderView();},'CT Operation + 40-200 Amp'));}
   if(def.hasInst){if(!f.icats)f.icats=[];if(!f.imts)f.imts=[];
     ctrls.appendChild(ctrlMulti('Category',CATS,f.icats,sel=>{f.icats=sel;renderView();},'All categories'));
     if(S.mtLoaded)ctrls.appendChild(ctrlMulti('Type of Meter',r7MtAll(),f.imts,sel=>{f.imts=sel;renderView();},'All meter types'));}
@@ -1122,6 +1162,7 @@ function renderReportHTML0(id,f,from,to){
   if(id==='r6')return r6html(f);
   if(id==='r7')return r7html(f,from,to);
   if(id==='r8')return r8html(f);
+  if(id==='ct')return cthtml(f);
 }
 const cls=k=>k==='grand'?'grandtotal':k==='subtotal'?'subtotal':'';
 function catCol(c,dated){return`<th class="grp" colspan="${dated?5:4}">${c}</th>`;}
@@ -1232,6 +1273,32 @@ function r7html(f,from,to){
   return h;
 }
 
+
+/* CT Coil Requirement tab */
+function cthtml(f){
+  let h=reportHeading(CT_TITLE,scopeSubCT(f));
+  if(!S.mtLoaded)return h+'<div class="empty">'+R8_NOFILE+'</div>';
+  if(S.noLoad)return h+'<div class="empty"><b>CONTRACT_LOAD column is missing in the uploaded Consumer Master.</b><br>Upload a Consumer Master that has the CONTRACT_LOAD column to see this report.</div>';
+  const d=buildCT(S.recs,f);
+  h+='<div class="note">Only <b>pending</b> consumers (not present in MI Data) whose meter type is <b>CT Operation</b> or <b>40-200 Amp</b> in the Meter Type file. CT coil ratio by contract load: <b>40 to 60 → 100/5 A</b>, <b>above 60 to 100 → 200/5 A</b>, <b>above 100 to 150 → 300/5 A</b>. Figures are consumers = CT sets; each set needs '+CT_PER_SET+' CT coils.</div>';
+  if(d.below||d.above)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc">Not counted below: <b>${d.below.toLocaleString()}</b> consumer(s) with contract load below 40 and <b>${d.above.toLocaleString()}</b> with contract load above 150 — no CT ratio is set for these loads. They are included in the <b>Pending list</b> download, marked in the CT Coil column.</div>`;
+  if(d.grand===0)return h+'<div class="empty">No pending CT operated / 40-200 Amp consumers in the 40–150 load range for this selection.</div>';
+  /* ratio summary */
+  h+='<h4 style="margin:4px 0 8px;color:var(--brand-dk);font-size:13px">Summary — CT coils required</h4>';
+  h+='<div class="tablescroll" style="max-height:none;margin-bottom:18px"><table class="rpt"><thead><tr><th class="l">CT Coil Ratio</th><th class="l">Contract Load</th>'+d.mts.map(m=>`<th>${m}<br>(sets)</th>`).join('')+'<th>Total Sets</th><th>CT Coils Required<br>(sets × '+CT_PER_SET+')</th></tr></thead><tbody>';
+  const band={'100/5 A':'40 to 60','200/5 A':'above 60 to 100','300/5 A':'above 100 to 150','Total':''};
+  d.summary.forEach(r=>{h+=`<tr class="${r.ratio==='Total'?'grandtotal':''}"><td class="l">${r.ratio}</td><td class="l">${band[r.ratio]}</td>`+d.mts.map(m=>`<td>${r.sets[m]}</td>`).join('')+`<td>${r.total}</td><td>${r.coils}</td></tr>`;});
+  h+='</tbody></table></div>';
+  /* sub-division detail */
+  h+='<h4 style="margin:4px 0 8px;color:var(--brand-dk);font-size:13px">Sub-division wise — CT sets required</h4>';
+  const k=d.subs.length;
+  h+='<div class="tablescroll"><table class="rpt"><thead>';
+  h+='<tr><th class="l" rowspan="2">Sub-division</th>'+d.groups.map(g=>`<th class="grp" colspan="${k}">${g==='Total'?'Total':g}</th>`).join('')+'</tr>';
+  h+='<tr>'+d.groups.map(()=>d.subs.map(m=>`<th>${m}</th>`).join('')).join('')+'</tr></thead><tbody>';
+  d.rows.forEach(r=>{h+=`<tr class="${cls(r.kind)}"><td class="l">${r.label}</td>`+d.groups.map(g=>d.subs.map(m=>`<td>${r.cells[g][m]}</td>`).join('')).join('')+'</tr>';});
+  h+='</tbody></table></div>';
+  return h;
+}
 
 /* Report 8 — SM Requirement (pending) by sub-division x category x meter type */
 function r8html(f){
@@ -1363,6 +1430,24 @@ function aoaR7(f,from,to){
   if(k>1){R.groupMerges=groupMerges;R.firstColMergeV=true;}
   return R;
 }
+function aoaCT(f){
+  if(!S.mtLoaded||S.noLoad)return null;
+  const d=buildCT(S.recs,f);const k=d.subs.length;
+  const h1=['Sub-division'],h2=[''];
+  d.groups.forEach(g=>{h1.push(g);for(let i=1;i<k;i++)h1.push('');d.subs.forEach(m=>h2.push(m));});
+  const body=d.rows.map(r=>{const c=[r.label];d.groups.forEach(g=>d.subs.forEach(m=>c.push(r.cells[g][m])));return{cells:c,kind:r.kind};});
+  const groupMerges=[];let c=1;d.groups.forEach(()=>{groupMerges.push({r:0,c,span:k});c+=k;});
+  const extra=(d.below||d.above)?' · Not counted: '+d.below+' with load < 40, '+d.above+' with load > 150':'';
+  return {title:CT_TITLE+' — Sub-division wise (CT sets)',sub:scopeSubCT(f)+extra,header:[h1,h2],body,ncol:h1.length,groupMerges,firstColMergeV:true};
+}
+function aoaCTSummary(f){
+  if(!S.mtLoaded||S.noLoad)return null;
+  const d=buildCT(S.recs,f);
+  const band={'100/5 A':'40 to 60','200/5 A':'above 60 to 100','300/5 A':'above 100 to 150','Total':''};
+  const body=d.summary.map(r=>({cells:[r.ratio,band[r.ratio],...d.mts.map(m=>r.sets[m]),r.total,r.coils],kind:r.ratio==='Total'?'grand':'data'}));
+  return {title:CT_TITLE+' — Summary',sub:scopeSubCT(f)+' · each CT set = '+CT_PER_SET+' coils',
+    header:[['CT Coil Ratio','Contract Load',...d.mts.map(m=>m+' (sets)'),'Total Sets','CT Coils Required']],body,ncol:d.mts.length+4};
+}
 function aoaR8(f){
   if(!S.mtLoaded)return null;
   const d=buildR8(S.recs,f.div,r8Cats(f),r8Mts(f),r8Gt10(f),r8Faulty(f));
@@ -1373,14 +1458,14 @@ function aoaR8(f){
   const groupMerges=[];if(k>1){let c=1;d.groups.forEach(()=>{groupMerges.push({r:0,c,span:k});c+=k;});}
   return {title:R8_TITLE,sub:scopeSub8(f),header:[h1,h2],body,ncol:h1.length,groupMerges,firstColMergeV:true};
 }
-const TABNAME={r1:'Overall Div-Cat',r2:'Faulty Meter',r4:'LTMD-NRGP over 10KW',r5:'Village Wise',r6:'Feeder Wise',r7:'SM Installed by Date',r8:'SM Requirement',gc:'Government Connection'};
+const TABNAME={r1:'Overall Div-Cat',r2:'Faulty Meter',r4:'LTMD-NRGP over 10KW',r5:'Village Wise',r6:'Feeder Wise',r7:'SM Installed by Date',r8:'SM Requirement',ct:'CT Coil Requirement',gc:'Government Connection'};
 
 /* ================= DASHBOARD =================
    Charts for every report. All numbers are read from the reports' own tables
    (reportAOA0 with default filters: all divisions, all categories, all dates),
    so the Dashboard always agrees with the report tabs. */
 const DCOL={inst:'#2563eb',pend:'#f59e0b',rep:'#16a34a',navy:'#172554',grid:'#e2e8f0',ink:'#1e293b',soft:'#64748b',
-  slab:['#15803d','#22c55e','#a3e635','#f59e0b','#dc2626'],mt:['#2563eb','#7c3aed','#0891b2','#94a3b8']};
+  slab:['#15803d','#22c55e','#a3e635','#f59e0b','#dc2626'],mt:['#2563eb','#7c3aed','#ea580c','#0891b2','#94a3b8','#be185d']};
 const DFONT='Inter,Segoe UI,Arial,sans-serif';
 function dashAOA(id){
   const save=F[id],L0=LEVEL;LEVEL='SDN';
@@ -1441,10 +1526,10 @@ function buildDash(){
   /* --- SM requirement by meter type (r8) --- */
   const r8=dashAOA('r8');
   if(r8){const g=r8.body.find(b=>b.kind==='grand'),subs=r8.body.filter(b=>b.kind==='subtotal'),n=g.cells.length;
-    const types=r8.header[1].slice(n-5,n-1);
+    const nt=S.mtTypes.length,types=r8.header[1].slice(n-1-nt,n-1);
     D.kpi.reqPend=dNum(g.cells[n-1]);
     D.charts.push({id:'c_req',src:'r8',type:'hstack',title:'Pending smart meter requirement by meter type',sub:'Division wise · all categories',
-      cats:subs.map(b=>dDiv(b.cells[0])),series:types.map((t,k)=>({name:t,color:DCOL.mt[k%4],values:subs.map(b=>dNum(b.cells[n-5+k]))}))});}
+      cats:subs.map(b=>dDiv(b.cells[0])),series:types.map((t,k)=>({name:t,color:DCOL.mt[k%DCOL.mt.length],values:subs.map(b=>dNum(b.cells[n-1-nt+k]))}))});}
   /* --- Government Connection --- */
   if(S.gc&&!S.gc.error&&S.gc.rows.length){
     const rows=gcSummary('DIV','ALL'),divs=rows.filter(r=>r.kind==='data'),g=rows.find(r=>r.kind==='grand');
@@ -1863,6 +1948,8 @@ function repSheets(id){
     {name:'Feeder Detail',rep:aoaR6(f)}];}
   if(id==='gc'){if(!S.gc||S.gc.error)return [];const f=F.gc||{div:'ALL'};const lv=f.glvl==='SDN'?'SDN':'DIV';
     return [{name:lv==='SDN'?'Govt Conn Summary-SDN':'Govt Conn Summary-DIV',rep:aoaGC(lv,f)}];}
+  if(id==='ct'){const f=F.ct||{div:'ALL',ccats:[],cmts:[]};const a=aoaCTSummary(f),b=aoaCT(f);if(b&&isDivLevel()){b.title=lvlTxt(b.title);b.header=b.header.map(row=>row.map(lvlTxt));}
+    return a&&b?[{name:'CT Coil Summary',rep:a},{name:'CT Coil SDN wise',rep:b}]:[];}
   const rep=reportAOA(id);return rep?[{name:TABNAME[id],rep}]:[];
 }
 async function exportOneXlsx(id){
@@ -1888,6 +1975,7 @@ function pendingRecs(id){
   if(id==='r1'&&f.pcats&&f.pcats.length)list=list.filter(r=>f.pcats.includes(r.cat));   // category-wise pending list
   if(id==='r2')list=list.filter(r=>r.ms==='F');                       // faulty only
   if(id==='r4')list=list.filter(r=>r.load>10&&(r.cat==='LTMD'||r.cat==='NRGP+EVCS'));
+  if(id==='ct'){const inS=ctScope(f);list=S.recs.filter(inS);}
   if(id==='r8'){const c8=r8Cats(f),m8=r8Mts(f),g8=r8Gt10(f),f8=r8Faulty(f);list=list.filter(r=>c8.includes(r.cat)&&m8.includes(r.mtype)&&(!g8||r.load>10)&&(!f8||r.ms==='F'));}
   if(id==='r5'){                                                        // village scope: slab filter
     if(f.slab&&f.slab!=='ALL'){const vslab=villageSlabMap();list=list.filter(r=>vslab[r.vcode]===f.slab);}
@@ -1917,9 +2005,10 @@ async function exportPendingList(id){
   }else{
     cols=S.cmCols&&S.cmCols.length?S.cmCols:['CONSUMER_NO'];
     if(id==='r8'){if(!S.mtLoaded){toast('Load the Meter Type file first');return;}cols=[...cols,'Meter Type'];}
-    if(id==='r7'&&S.mtLoaded&&!cols.includes('Meter Type'))cols=[...cols,'Meter Type'];
-    val=(r,c)=>((id==='r8'||id==='r7')&&c==='Meter Type')?r.mtype:r.raw[c];
+    if((id==='r7'||id==='ct')&&S.mtLoaded&&!cols.includes('Meter Type'))cols=[...cols,'Meter Type'];
+    val=(r,c)=>((id==='r8'||id==='r7'||id==='ct')&&c==='Meter Type')?r.mtype:r.raw[c];
   }
+  if(id==='ct'){if(!S.mtLoaded){toast('Load the Meter Type file first');return;}cols=[...cols,'CT Coil'];const v0=val;val=(r,c)=>c==='CT Coil'?ctCoil(r.load):v0(r,c);}
   const wb=new ExcelJS.Workbook();const ws=wb.addWorksheet(isInst?'Installed List':'Pending List',{
     pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,paperSize:9,margins:{left:0.3,right:0.3,top:0.5,bottom:0.5,header:0.2,footer:0.2}}
   });
@@ -1930,7 +2019,7 @@ async function exportPendingList(id){
   ws.columns.forEach((c,i)=>{c.width=cols[i]&&cols[i].length>14?cols[i].length+2:14;});
   ws.pageSetup.printTitlesRow='1:1';
   let catTag=(id==='r1'&&F[id]&&F[id].pcats&&F[id].pcats.length)?'_'+F[id].pcats.join('_').replace(/[^\w]+/g,'-'):'';
-  if(id==='r7'&&F[id]){const t=[...(F[id].icats||[]),...(F[id].imts||[])];if(t.length)catTag='_'+t.join('_').replace(/[^\w]+/g,'-');}
+  if((id==='r7'||id==='ct')&&F[id]){const t=id==='ct'?[...(F[id].ccats||[]),...(F[id].cmts||[])]:[...(F[id].icats||[]),...(F[id].imts||[])];if(t.length)catTag='_'+t.join('_').replace(/[^\w]+/g,'-');}
   await saveWb(wb,(isInst?'Installed_List_':'Pending_List_')+TABNAME[id].replace(/[^\w]+/g,'_')+catTag+'.xlsx');
   toast(list.length.toLocaleString()+' '+word+' consumers exported');
 }
@@ -2443,7 +2532,7 @@ if($('btn-datacheck'))$('btn-datacheck').onclick=miDataCheck;
 
 /* Build S.recs straight from the compact file — no Excel parsing, no re-derivation. */
 function applySiteData(P){
-  const D=P.dicts,n=P.n,recs=new Array(n);
+  const D=P.dicts,n=P.n,recs=new Array(n);if(D.mt)D.mt=D.mt.map(m=>m===MT_NA?m:mtCanon(m));
   const catOf=D.tar.map(t=>category(t));
   for(let i=0;i<n;i++){
     const ti=P.tar[i];
@@ -2668,7 +2757,7 @@ function W_main(){
 
 /* Build S.recs from the worker's compact result */
 function applySheetData(P){
-  const D=P.dicts,n=P.n,recs=new Array(n);
+  const D=P.dicts,n=P.n,recs=new Array(n);if(D.mt)D.mt=D.mt.map(m=>m===MT_NA?m:mtCanon(m));
   const catOf=D.tar.map(t=>category(t));
   const dcache=new Map();
   for(let i=0;i<n;i++){
