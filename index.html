@@ -785,6 +785,7 @@ $('gen').addEventListener('click',async()=>{
       S.miAudit=A;
       if(byKeyOnly+unmatched>0)console.warn('MI Data check',A);
     }
+    dropExcluded(recs);
     if(S.mtLoaded)S.mtTypes=mtypeOrder(recs.filter(r=>!r.replaced).map(r=>r.mtype));
 
     /* feeder reference: bundled master only */
@@ -1048,6 +1049,12 @@ function buildCT(recs,f){
   return {rows:R.rows,groups,subs,mts,grand:g['Total\u0001T']||0,summary:[...sum,tot],below,above};
 }
 const CT_TITLE='CT Coil Requirement — Pending CT Operated & 40-200 Amp Meters';
+/* ---- Consumers left out of every report: METER_STATUS X or Y ---- */
+const EXCL_MS=['X','Y'];
+function dropExcluded(recs){const ex=new Set(EXCL_MS);let j=0,n=0;
+  for(let i=0;i<recs.length;i++){const r=recs[i];if(ex.has(String(r.ms==null?'':r.ms).trim().toUpperCase())){n++;continue;}recs[j++]=r;}
+  recs.length=j;S.exclMs=n;return n;}
+function exclNote(){return S.exclMs?' · Meter Status '+EXCL_MS.join(' / ')+' excluded ('+S.exclMs.toLocaleString('en-IN')+')':'';}
 const R7_TITLE='Smart Meters Installed by Date — Sub-division, Category & Meter Type wise';
 const R8_TITLE='Smart Meter Requirement (Pending) — Sub-division, Category & Meter Type wise';
 const R8_NOFILE='Meter Type data is not on the report server yet. Upload the Meter Type file from <b>Upload data</b>, then click <b>Reload latest data</b>.';
@@ -1153,7 +1160,7 @@ function scopeSub(f){const b=[];b.push(f.div==='ALL'?'All Divisions':f.div);if(i
 
 
 /* ================= HTML RENDERERS ================= */
-function reportHeading(t,s){return`<div class="rpt-head"><h3>${t}</h3><div class="meta">${s||''}</div></div>`;}
+function reportHeading(t,s){return`<div class="rpt-head"><h3>${t}</h3><div class="meta">${s||''}${exclNote()}</div></div>`;}
 function renderReportHTML(id,f,from,to){return lvlTxt(renderReportHTML0(id,f,from,to));}
 function renderReportHTML0(id,f,from,to){
   if(id==='r1')return r1html(f,from,to);
@@ -1595,7 +1602,7 @@ function renderDash(p){
   if(!S.recs||!S.recs.length){p.innerHTML='<div class="empty">Load the data first.</div>';return;}
   const D=buildDash(),K=D.kpi,nf=n=>(n||0).toLocaleString('en-IN');
   const ctrls=document.createElement('div');ctrls.className='controls dashbar';
-  ctrls.innerHTML='<div class="dashtitle"><h3>Smart Meter Dashboard</h3><div class="meta">All divisions · all categories · all dates'+($$asOfText()?' — '+dEsc($$asOfText()):'')+'</div></div>';
+  ctrls.innerHTML='<div class="dashtitle"><h3>Smart Meter Dashboard</h3><div class="meta">All divisions · all categories · all dates'+dEsc(exclNote())+($$asOfText()?' — '+dEsc($$asOfText()):'')+'</div></div>';
   const dl=document.createElement('div');dl.className='ctrl';const lb=document.createElement('label');lb.textContent='Download';dl.appendChild(lb);
   const row=document.createElement('div');row.className='dlrow';
   const mk=(t,ti,fn)=>{const b=document.createElement('button');b.className='btn ghost sm';b.textContent=t;b.title=ti;b.onclick=fn;row.appendChild(b);};
@@ -1957,7 +1964,8 @@ async function saveWb(wb,fname){
   setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
 /* expand a view id into one or more {name,rep} sheet specs */
-function repSheets(id){
+function repSheets(id){return repSheets0(id).map(x=>{if(x.rep&&S.exclMs&&!String(x.rep.sub||'').includes('excluded ('))x.rep.sub=(x.rep.sub||'')+exclNote();return x;});}
+function repSheets0(id){
   if(id==='r5'){const f=F.r5||{div:'ALL',slab:'ALL'};return [
     {name:'Village Summary',rep:aoaR5Summary(f)},
     {name:'Village Detail',rep:aoaR5(f)}];}
@@ -2562,7 +2570,7 @@ function applySiteData(P){
       ms:(P.ms?D.ms[P.ms[i]]:(P.faulty&&P.faulty[i]?'F':'')),feeder:D.fdr[P.fdr[i]],vcode:D.vcd[P.vcd[i]],
       replaced:!!P.rep[i],sdate:fromSerialD(P.sdate[i]),mtype:D.mt[P.mt[i]],raw:null};
   }
-  S.recs=recs;S.prebuilt=true;
+  dropExcluded(recs);S.recs=recs;S.prebuilt=true;
   S.mtLoaded=!!P.mtLoaded;S.mtTypes=S.mtLoaded?mtypeOrder(recs.filter(r=>!r.replaced).map(r=>r.mtype)):[];
   S.miSet={size:P.miCount||recs.filter(r=>r.replaced).length};
   S.miDate={size:P.miDateCount||0};
@@ -2787,7 +2795,7 @@ function applySheetData(P){
     recs[i]={cn:P.cn[i],div:D.div[P.div[i]],sdn:D.sdn[P.sdn[i]],load:P.load[i],tarrif:D.tar[ti],cat:catOf[ti],
       ms:D.ms[P.ms[i]],feeder:D.fdr[P.fdr[i]],vcode:D.vcd[P.vcd[i]],replaced:P.rep[i]===1,sdate:sd,mtype:D.mt[P.mt[i]],raw:null};
   }
-  S.recs=recs;S.prebuilt=true;
+  dropExcluded(recs);S.recs=recs;S.prebuilt=true;
   S.mtLoaded=!!P.mtLoaded;S.mtTypes=S.mtLoaded?mtypeOrder(recs.filter(r=>!r.replaced).map(r=>r.mtype)):[];
   S.miSet={size:P.miCount};S.miDate={size:P.miDateCount};S.miAudit=P.audit;
   S.noLoad=!!P.noLoad;S.divMissSdn=new Map(Object.entries(P.miss||{}));
