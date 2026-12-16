@@ -582,8 +582,9 @@ function validDMY(dt,d,mo,y){return dt.getDate()===d&&dt.getMonth()===mo-1&&dt.g
 const MT_NA='Not Available';
 const MT_ORDER=['1 Ph','3 Ph','40-200 Amp','CT Operation'];
 /* one spelling per meter type, so "40-200 AMP", "40 - 200 Amp" or "ct operation" are not split into separate columns */
-function mtCanon(v){const t=norm(v).replace(/\s+/g,' ');if(!t)return t;const c=t.toLowerCase().replace(/\s+/g,'');
+function mtCanon(v){const t=norm(v).replace(/\s+/g,' ');if(!t)return t;const c=t.toLowerCase().replace(/[\s._]+/g,'');
   if(/^40-?(to)?200(a|amp|amps|ampere)?$/.test(c))return'40-200 Amp';
+  if(/^(lt)?ct(operat(ed|ion|e)?|op|meter|metering|type)*(meter)?$/.test(c)||/^ctoperat/.test(c))return'CT Operation';
   for(const m of MT_ORDER)if(m.toLowerCase().replace(/\s+/g,'')===c)return m;
   return t;}
 /* consumer-no key for matching across files (trim + drop leading zeros) */
@@ -1282,7 +1283,7 @@ function cthtml(f){
   const d=buildCT(S.recs,f);
   h+='<div class="note">Only <b>pending</b> consumers (not present in MI Data) whose meter type is <b>CT Operation</b> or <b>40-200 Amp</b> in the Meter Type file. CT coil ratio by contract load: <b>40 to 60 → 100/5 A</b>, <b>above 60 to 100 → 200/5 A</b>, <b>above 100 to 150 → 300/5 A</b>. Figures are consumers = CT sets; each set needs '+CT_PER_SET+' CT coils.</div>';
   if(d.below||d.above)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc">Not counted below: <b>${d.below.toLocaleString()}</b> consumer(s) with contract load below 40 and <b>${d.above.toLocaleString()}</b> with contract load above 150 — no CT ratio is set for these loads. They are included in the <b>Pending list</b> download, marked in the CT Coil column.</div>`;
-  if(d.grand===0)return h+'<div class="empty">No pending CT operated / 40-200 Amp consumers in the 40–150 load range for this selection.</div>';
+  if(d.grand===0)return h+'<div class="empty">No pending CT operated / 40-200 Amp consumers in the 40–150 load range for this selection.</div>'+ctCheckHTML(f);
   /* ratio summary */
   h+='<h4 style="margin:4px 0 8px;color:var(--brand-dk);font-size:13px">Summary — CT coils required</h4>';
   h+='<div class="tablescroll" style="max-height:none;margin-bottom:18px"><table class="rpt"><thead><tr><th class="l">CT Coil Ratio</th><th class="l">Contract Load</th>'+d.mts.map(m=>`<th>${m}<br>(sets)</th>`).join('')+'<th>Total Sets</th><th>CT Coils Required<br>(sets × '+CT_PER_SET+')</th></tr></thead><tbody>';
@@ -1297,6 +1298,23 @@ function cthtml(f){
   h+='<tr>'+d.groups.map(()=>d.subs.map(m=>`<th>${m}</th>`).join('')).join('')+'</tr></thead><tbody>';
   d.rows.forEach(r=>{h+=`<tr class="${cls(r.kind)}"><td class="l">${r.label}</td>`+d.groups.map(g=>d.subs.map(m=>`<td>${r.cells[g][m]}</td>`).join('')).join('')+'</tr>';});
   h+='</tbody></table></div>';
+  return h+ctCheckHTML(f);
+}
+/* Check table: pending consumers of every meter type by contract load band, same Division / Category scope.
+   Shows at a glance why a meter type is missing (different spelling, all replaced, or load outside 40–150). */
+const CT_BANDS=['No load / 0','Below 40','40 to 60','>60 to 100','>100 to 150','Above 150'];
+function ctBand(l){l=+l||0;if(l<=0)return CT_BANDS[0];if(l<40)return CT_BANDS[1];if(l<=60)return CT_BANDS[2];if(l<=100)return CT_BANDS[3];if(l<=150)return CT_BANDS[4];return CT_BANDS[5];}
+function ctCheck(f){const cs=new Set(ctCats(f)),m=new Map();
+  for(const r of S.recs){if(r.replaced||!cs.has(r.cat)||!(f.div==='ALL'||!f.div||eqDiv(r.div,f.div)))continue;
+    let o=m.get(r.mtype);if(!o){o={};CT_BANDS.forEach(b=>o[b]=0);o.T=0;m.set(r.mtype,o);}o[ctBand(r.load)]++;o.T++;}
+  return mtypeOrder([...m.keys()]).map(t=>({t,o:m.get(t),used:CT_TYPES.includes(t)}));}
+function ctCheckHTML(f){
+  const rows=ctCheck(f);
+  let h='<details style="margin-top:18px" open><summary style="cursor:pointer;font-weight:650;color:var(--brand-dk);font-size:13px">Check — all pending consumers by meter type and contract load (same Division / Category)</summary>';
+  h+='<div class="note" style="margin-top:8px">Only rows marked <b>Counted</b> are used above, and only in the 40–150 load columns. If a CT meter type is missing above, look for it here: it may be spelt differently in the Meter Type file, or its loads may fall outside 40–150.</div>';
+  h+='<div class="tablescroll" style="max-height:none"><table class="rpt"><thead><tr><th class="l">Meter Type (as in file)</th><th>Used in CT tab</th>'+CT_BANDS.map(b=>`<th>${b}</th>`).join('')+'<th>Total Pending</th></tr></thead><tbody>';
+  rows.forEach(x=>{h+=`<tr${x.used?' style="background:#f2faf6"':''}><td class="l">${x.t}</td><td>${x.used?'Counted':'—'}</td>`+CT_BANDS.map(b=>`<td>${x.o[b]}</td>`).join('')+`<td>${x.o.T}</td></tr>`;});
+  h+='</tbody></table></div></details>';
   return h;
 }
 
@@ -1949,7 +1967,10 @@ function repSheets(id){
   if(id==='gc'){if(!S.gc||S.gc.error)return [];const f=F.gc||{div:'ALL'};const lv=f.glvl==='SDN'?'SDN':'DIV';
     return [{name:lv==='SDN'?'Govt Conn Summary-SDN':'Govt Conn Summary-DIV',rep:aoaGC(lv,f)}];}
   if(id==='ct'){const f=F.ct||{div:'ALL',ccats:[],cmts:[]};const a=aoaCTSummary(f),b=aoaCT(f);if(b&&isDivLevel()){b.title=lvlTxt(b.title);b.header=b.header.map(row=>row.map(lvlTxt));}
-    return a&&b?[{name:'CT Coil Summary',rep:a},{name:'CT Coil SDN wise',rep:b}]:[];}
+    if(!(a&&b))return [];
+    const ck=ctCheck(f);const ckRep={title:'CT Coil Requirement — Check: pending consumers by meter type and contract load',sub:scopeSubCT(f).replace(/ · Meter Type:.*$/,''),
+      header:[['Meter Type','Used in CT tab',...CT_BANDS,'Total Pending']],body:ck.map(x=>({cells:[x.t,x.used?'Counted':'-',...CT_BANDS.map(b=>x.o[b]),x.o.T],kind:'data'})),ncol:CT_BANDS.length+3};
+    return [{name:'CT Coil Summary',rep:a},{name:'CT Coil SDN wise',rep:b},{name:'CT Coil Check',rep:ckRep}];}
   const rep=reportAOA(id);return rep?[{name:TABNAME[id],rep}]:[];
 }
 async function exportOneXlsx(id){
