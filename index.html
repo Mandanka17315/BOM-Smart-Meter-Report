@@ -955,6 +955,7 @@ function buildR6(recs,divFilter,slabFilter,catFilter){
   let arr=[...m.values()].map(o=>{const ref=S.feederRef[o.feeder]||{};const p=pct(o.repl,o.total);
     return{feeder:o.feeder,div:ref.div||'',sdn:ref.sdn||'',name:ref.name||UNK,cat:ref.cat||'',inst:o.repl,pend:o.total-o.repl,total:o.total,pctInst:p,slab:slabOf(p)};});
   arr=arr.filter(v=>v.name&&v.name!==UNK);           // hide unknowns
+  arr=arr.filter(v=>!fdrExcluded(v.cat));              // no agriculture (AG / AGSKY) feeders
   if(divFilter!=='ALL')arr=arr.filter(v=>eqDiv(v.div,divFilter));
   if(slabFilter!=='ALL')arr=arr.filter(v=>v.slab===slabFilter);
   if(catFilter&&catFilter.length)arr=arr.filter(v=>catFilter.includes(v.cat));
@@ -980,10 +981,12 @@ function buildFeederSummary(rows){
   const totals={};VSLABS.forEach(s=>totals[s]=rows.filter(r=>r.slab===s).length);
   return {bySdn,totals,grand:rows.length};
 }
+/* Agriculture feeders (category AG, AGSKY …) are left out of every feeder list, count and chart */
+const fdrExcluded=cat=>/^AG/i.test(norm(cat));
 function feederCats(recs,divFilter){
   const set=new Set();
   const seen=new Set();
-  for(const r of recs){if(!r.feeder||seen.has(r.feeder))continue;seen.add(r.feeder);const ref=S.feederRef[r.feeder];if(!ref||!ref.name||ref.name===UNK)continue;if(divFilter!=='ALL'&&!eqDiv(ref.div,divFilter))continue;if(ref.cat)set.add(ref.cat);}
+  for(const r of recs){if(!r.feeder||seen.has(r.feeder))continue;seen.add(r.feeder);const ref=S.feederRef[r.feeder];if(!ref||!ref.name||ref.name===UNK)continue;if(divFilter!=='ALL'&&!eqDiv(ref.div,divFilter))continue;if(ref.cat&&!fdrExcluded(ref.cat))set.add(ref.cat);}
   return [...set].sort();
 }
 
@@ -1823,6 +1826,16 @@ function sdIsDiv(f){return f.slvl==='DIV';}
 function sdName(f){return sdIsDiv(f)?f.sdiv:f.sdn;}
 function sdRecs(f){return sdIsDiv(f)?S.recs.filter(r=>eqDiv(r.div,f.sdiv)):S.recs.filter(r=>r.sdn===f.sdn);}
 const SD_TAR=t=>{t=norm(t).toUpperCase();return t||'(blank)';};
+const sdKey=s=>norm(s).toUpperCase().replace(/[^A-Z0-9]/g,'');
+/* keep the reference rows that belong to the selection. If the reference has no division / sub division for a row,
+   or its sub division name does not match the Consumer Master, the place where most of its consumers are is used. */
+function sdPick(f,rows,field){
+  const isDiv=sdIsDiv(f),want=sdKey(isDiv?f.sdiv:f.sdn);
+  const known=new Set(S.recs.map(r=>sdKey(isDiv?r.div:r.sdn)));
+  let maj=null;const majOf=code=>{if(!maj){const c=new Map();for(const r of S.recs){const k=r[field];if(!k)continue;let o=c.get(k);if(!o){o=new Map();c.set(k,o);}const p=sdKey(isDiv?r.div:r.sdn);o.set(p,(o.get(p)||0)+1);}
+      maj=new Map();for(const [k,o] of c){let b='',n=-1;for(const [p,v] of o)if(v>n){n=v;b=p;}maj.set(k,b);}}return maj.get(code);};
+  return rows.filter(v=>{const own=sdKey(isDiv?v.div:v.sdn);return (own&&known.has(own))?own===want:majOf(v.code)===want;});
+}
 function buildSD(f){
   const recs=sdRecs(f);const K={tot:recs.length,inst:0,pend:0,faulty:0,faultyPend:0,div:recs.length?recs[0].div:''};
   const tar=new Map(),mt=new Map(),tm=new Map(),fd=new Map(),vl=new Map(),mon=new Map(),sdn=new Map();let undated=0;
@@ -1841,11 +1854,13 @@ function buildSD(f){
   const catRows=CATS.map(c=>{const x={t:c,tot:0,inst:0};tarRows.filter(r=>r.cat===c).forEach(r=>{x.tot+=r.tot;x.inst+=r.inst;});return fin(x);}).filter(x=>x.tot>0);
   const sdnRows=[...sdn.values()].map(fin).sort((a,b)=>a.t.localeCompare(b.t));
   const mts=mtypeOrder([...mt.keys()]);
-  const feeders=[...fd.values()].map(x=>{const ref=(S.feederRef||{})[x.code]||{};x.name=ref.name&&ref.name!==UNK?ref.name:'';x.fcat=ref.cat||'';return fin(x);}).sort((a,b)=>a.pctI-b.pctI||b.pend-a.pend);
-  const villages=[...vl.values()].map(x=>{const ref=VILLAGE_REF[x.code]||{};x.name=ref.name&&ref.name!==UNK?ref.name:'';return fin(x);}).sort((a,b)=>a.pctI-b.pctI||b.pend-a.pend);
+  /* villages & feeders: exactly the rows of the Village Wise / Feeder Wise tabs (whole-village / whole-feeder totals,
+     known names only, villages with 20+ connections), placed by the division / sub division of the village or feeder reference */
+  const villages=sdPick(f,buildR5(S.recs,'ALL','ALL').rows.map(v=>({code:v.vcode,div:v.div,sdn:v.sdn,name:v.name,tot:v.total,inst:v.inst,pend:v.pend,pctI:v.pctInst,slab:v.slab})),'vcode').sort((a,b)=>a.pctI-b.pctI||b.pend-a.pend);
+  const feeders=sdPick(f,buildR6(S.recs,'ALL','ALL',[]).rows.map(v=>({code:v.feeder,div:v.div,sdn:v.sdn,name:v.name,fcat:v.cat,tot:v.total,inst:v.inst,pend:v.pend,pctI:v.pctInst,slab:v.slab})),'feeder').sort((a,b)=>a.pctI-b.pctI||b.pend-a.pend);
   const keys=[...mon.keys()].sort((a,b)=>a-b).slice(-12);const MN=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
   const trend={cats:keys.map(k=>MN[k%100]+' '+String(Math.floor(k/100)).slice(2)),vals:keys.map(k=>mon.get(k)),undated};
-  K.vilDone=villages.filter(v=>v.name&&v.pctI>=100).length;K.vilTot=villages.filter(v=>v.name).length;K.fdTot=feeders.length;K.sdnTot=sdnRows.length;
+  K.vilDone=villages.filter(v=>v.pctI>=100).length;K.vilTot=villages.length;K.fdDone=feeders.filter(v=>v.pctI>=100).length;K.fdTot=feeders.length;K.sdnTot=sdnRows.length;
   return {K,tarRows,catRows,sdnRows,mts,tm,feeders,villages,trend};
 }
 function sdSub(f,d){return sdIsDiv(f)?(sdName(f)+' Division · '+d.K.sdnTot+' sub divisions'):(sdName(f)+(d.K.div?' · '+d.K.div+' Division':''));}
@@ -1854,7 +1869,7 @@ function sdTitle(f){return (sdIsDiv(f)?'Division Data — ':'Sub Division Data �
 function sdKpis(d){const K=d.K,nf=n=>(n||0).toLocaleString('en-IN');
   return [['Total consumers',nf(K.tot),'In Consumer Master'],['Smart meters installed',nf(K.inst),'Present in BOM MI Data'],['Pending replacement',nf(K.pend),(100-K.pct).toFixed(2)+'% of consumers'],
     ['Installation progress',K.pct.toFixed(2)+'%',''],['Faulty meters pending',nf(K.faultyPend),'of '+nf(K.faulty)+' faulty meters'],['Tariffs',nf(d.tarRows.length),'Tariff types here'],
-    ['Villages 100% completed',nf(K.vilDone),'of '+nf(K.vilTot)+' villages'],['Feeders',nf(K.fdTot),'Feeders with consumers here']];}
+    ['Villages 100% completed',nf(K.vilDone),'of '+nf(K.vilTot)+' villages'],['Feeders 100% completed',nf(K.fdDone),'of '+nf(K.fdTot)+' feeders']];}
 /* all charts of the tab (screen + Excel) */
 function sdCharts(f,d){const nf=n=>(n||0).toLocaleString('en-IN'),C=[];
   if(sdIsDiv(f)&&d.sdnRows.length){
@@ -1871,9 +1886,9 @@ function sdCharts(f,d){const nf=n=>(n||0).toLocaleString('en-IN'),C=[];
     series:[{name:'Pending',color:DCOL.pend,values:d.mts.map(m=>d.tarRows.reduce((a,t)=>a+(d.tm.get(t.t+'\u0001'+m)||0),0))}]});
   C.push(d.trend.cats.length?{id:'sd_trend',type:'vbar',title:'Smart meters installed per month',sub:'Last 12 months by survey date'+(d.trend.undated?' · '+nf(d.trend.undated)+' without a survey date not shown':''),cats:d.trend.cats,series:[{name:'Installed',color:DCOL.inst,values:d.trend.vals}]}
     :{id:'sd_trend',type:'empty',title:'Smart meters installed per month',msg:'No installed meter here has a survey date.'});
-  const slabN=VSLABS.map(s=>s.replace(/^\d+\.\s*/,'')),vNamed=d.villages.filter(v=>v.name);
-  C.push({id:'sd_vil',type:'vbar',title:'Villages by completion slab',sub:'Number of villages in each % installed slab',cats:slabN,colors:DCOL.slab,series:[{name:'Villages',color:DCOL.inst,values:VSLABS.map(s=>vNamed.filter(v=>v.slab===s).length)}]});
-  C.push({id:'sd_fdr',type:'vbar',title:'Feeders by completion slab',sub:'Number of feeders in each % installed slab',cats:slabN,colors:DCOL.slab,series:[{name:'Feeders',color:DCOL.inst,values:VSLABS.map(s=>d.feeders.filter(v=>v.slab===s).length)}]});
+  const slabN=VSLABS.map(s=>s.replace(/^\d+\.\s*/,'')),vNamed=d.villages;
+  C.push({id:'sd_vil',type:'vbar',title:'Villages by completion slab',sub:'Same villages as the Village Wise tab (20+ connections)',cats:slabN,colors:DCOL.slab,series:[{name:'Villages',color:DCOL.inst,values:VSLABS.map(s=>vNamed.filter(v=>v.slab===s).length)}]});
+  C.push({id:'sd_fdr',type:'vbar',title:'Feeders by completion slab',sub:'Same feeders as the Feeder Wise tab',cats:slabN,colors:DCOL.slab,series:[{name:'Feeders',color:DCOL.inst,values:VSLABS.map(s=>d.feeders.filter(v=>v.slab===s).length)}]});
   return C;
 }
 function renderSD(p,f){
@@ -1940,7 +1955,7 @@ function sdReps(f,d){
   {const sd=isDiv?['Sub Division']:[];
    const body=d.villages.map(x=>({cells:[x.code,...(isDiv?[x.sdn||'']:[]),x.name||'—',x.tot,x.inst,x.pend,P2(x.pctI),x.slab.replace(/^\d+\.\s*/,'')],kind:'data'}));
    const g=tot(d.villages,'Total ('+d.villages.length+' villages)',1+sd.length);g.cells.push('');body.push(g);
-   out.push({name:'Village wise',rep:{title:T+'Village wise (lowest % installed first)',sub,header:[['Village Code',...sd,'Village Name','Consumers','SM Installed','Pending','% Installed','Slab']],body,ncol:7+sd.length,lcols:isDiv?[1,2,7]:[1,6]}});}
+   out.push({name:'Village wise',rep:{title:T+'Village wise (lowest % installed first; villages with 20+ connections, as in Village Wise tab)',sub,header:[['Village Code',...sd,'Village Name','Consumers','SM Installed','Pending','% Installed','Slab']],body,ncol:7+sd.length,lcols:isDiv?[1,2,7]:[1,6]}});}
   return out;
 }
 /* Excel: first sheet "Charts" (key figures + every chart as a picture), then one sheet per table */
@@ -2185,7 +2200,7 @@ function pendingRecs(id){
   if(id==='r6'){                                                        // feeder scope: slab + cats
     const fmap=feederSlabMap();
     if(f.slab&&f.slab!=='ALL')list=list.filter(r=>fmap[r.feeder]===f.slab);
-    list=list.filter(r=>{const ref=S.feederRef[r.feeder];return ref&&ref.name&&ref.name!==UNK;});
+    list=list.filter(r=>{const ref=S.feederRef[r.feeder];return ref&&ref.name&&ref.name!==UNK&&!fdrExcluded(ref.cat);});
     if(f.fcats&&f.fcats.length)list=list.filter(r=>{const ref=S.feederRef[r.feeder];return ref&&f.fcats.includes(ref.cat);});
   }
   return list;
