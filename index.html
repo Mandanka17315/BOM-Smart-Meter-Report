@@ -1023,24 +1023,30 @@ function scopeSub7(f,from,to){
 }
 /* ---- CT Coil Requirement ----
    Pending (not in MI Data) consumers with a CT Operation or 40-200 Amp meter.
-   CT ratio by contract load: 40 to 60 → 100/5 A · above 60 to 100 → 200/5 A · above 100 to 150 → 300/5 A.
+   CT ratio by contract load: up to 60 → 100/5 A (CT Operation below 40 included) · above 60 to 100 → 200/5 A · above 100 to 150 → 300/5 A.
    Loads below 40 or above 150 are not covered by these rules and are reported separately. */
 const CT_TYPES=['CT Operation','40-200 Amp'];
 const CT_COILS=['100/5 A','200/5 A','300/5 A'];
 const CT_PER_SET=3;   // one CT coil per phase
-function ctCoil(load){const l=+load||0;if(l>=40&&l<=60)return'100/5 A';if(l>60&&l<=100)return'200/5 A';if(l>100&&l<=150)return'300/5 A';return l<40?'Load below 40':'Load above 150';}
-function ctCats(f){return (f.ccats&&f.ccats.length)?CATS.filter(c=>f.ccats.includes(c)):CATS.slice();}
+/* CT Operation meters with load below 40 also get 100/5 A; 40-200 Amp meters below 40 are not covered */
+function ctCoil(load,mtype){const l=+load||0;if(l>=40&&l<=60)return'100/5 A';if(l<40&&mtype==='CT Operation')return'100/5 A';if(l>60&&l<=100)return'200/5 A';if(l>100&&l<=150)return'300/5 A';return l<40?'Load below 40':'Load above 150';}
+/* Contract Load option, same as SM Requirement: "LTMD & NRGP+EVCS > 10 KW" keeps only those two categories with load above 10 */
+const ctGt10=f=>f.cload==='GT10';
+function ctCatBase(f){return ctGt10(f)?['LTMD','NRGP+EVCS']:CATS.slice();}
+function ctCats(f){const b=ctCatBase(f);return (f.ccats&&f.ccats.length)?b.filter(c=>f.ccats.includes(c)):b;}
+const ctLoadOk=(f,r)=>!ctGt10(f)||r.load>10;
 function ctMts(f){return (f.cmts&&f.cmts.length)?CT_TYPES.filter(m=>f.cmts.includes(m)):CT_TYPES.slice();}
 /* every pending CT / 40-200 Amp consumer in scope, whatever the load */
 function ctScope(f){const cs=new Set(ctCats(f)),ms=new Set(ctMts(f));
-  return r=>!r.replaced&&ms.has(r.mtype)&&cs.has(r.cat)&&(f.div==='ALL'||!f.div||eqDiv(r.div,f.div));}
+  return r=>!r.replaced&&ms.has(r.mtype)&&cs.has(r.cat)&&ctLoadOk(f,r)&&(f.div==='ALL'||!f.div||eqDiv(r.div,f.div));}
 function scopeSubCT(f){const b=[f.div==='ALL'?'All Divisions':f.div];if(isDivLevel())b.push('Division level');
-  b.push('Category: '+((f.ccats&&f.ccats.length)?ctCats(f).join(', '):'All'));
+  if(ctGt10(f))b.push('LTMD & NRGP+EVCS > 10 KW');
+  b.push('Category: '+((f.ccats&&f.ccats.length)||ctGt10(f)?ctCats(f).join(', '):'All'));
   b.push('Meter Type: '+ctMts(f).join(', '));return b.join(' · ');}
 function buildCT(recs,f){
   const mts=ctMts(f),cs=new Set(ctCats(f)),ms=new Set(mts);
-  const R=aggGroup(recs,f.div||'ALL',r=>!r.replaced&&ms.has(r.mtype)&&cs.has(r.cat)&&CT_COILS.includes(ctCoil(r.load)),
-    (a,r)=>{const k=ctCoil(r.load);inc(a,r.mtype+'\u0001'+k);inc(a,r.mtype+'\u0001T');inc(a,'Total\u0001'+k);inc(a,'Total\u0001T');},
+  const R=aggGroup(recs,f.div||'ALL',r=>!r.replaced&&ms.has(r.mtype)&&cs.has(r.cat)&&ctLoadOk(f,r)&&CT_COILS.includes(ctCoil(r.load,r.mtype)),
+    (a,r)=>{const k=ctCoil(r.load,r.mtype);inc(a,r.mtype+'\u0001'+k);inc(a,r.mtype+'\u0001T');inc(a,'Total\u0001'+k);inc(a,'Total\u0001T');},
     a=>{const o={};for(const g of [...mts,'Total']){o[g]={};for(const k of CT_COILS)o[g][k]=a[g+'\u0001'+k]||0;o[g]['Total']=a[g+'\u0001T']||0;}return o;});
   const groups=mts.length>1?[...mts,'Total']:mts.slice();
   const subs=[...CT_COILS,'Total'];
@@ -1048,7 +1054,7 @@ function buildCT(recs,f){
   const g=R.g,sum=CT_COILS.map(k=>{const row={ratio:k,sets:{}};let t=0;for(const m of mts){const v=g[m+'\u0001'+k]||0;row.sets[m]=v;t+=v;}row.total=t;row.coils=t*CT_PER_SET;return row;});
   const tot={ratio:'Total',sets:{},total:0,coils:0};for(const m of mts){tot.sets[m]=sum.reduce((a,x)=>a+x.sets[m],0);}tot.total=sum.reduce((a,x)=>a+x.total,0);tot.coils=tot.total*CT_PER_SET;
   /* consumers outside the load bands */
-  const inS=ctScope(f);let below=0,above=0;for(const r of recs){if(!inS(r))continue;const k=ctCoil(r.load);if(k==='Load below 40')below++;else if(k==='Load above 150')above++;}
+  const inS=ctScope(f);let below=0,above=0;for(const r of recs){if(!inS(r))continue;const k=ctCoil(r.load,r.mtype);if(k==='Load below 40')below++;else if(k==='Load above 150')above++;}
   return {rows:R.rows,groups,subs,mts,grand:g['Total\u0001T']||0,summary:[...sum,tot],below,above};
 }
 const CT_TITLE='CT Coil Requirement — Pending CT Operated & 40-200 Amp Meters';
@@ -1136,8 +1142,9 @@ function renderView(){
   if(def.hasDiv)ctrls.appendChild(ctrlSelect('Division',[{v:'ALL',t:'All Divisions'},...S.divs.map(d=>({v:d,t:d}))],f.div,v=>{f.div=v;if(def.hasFeederCat)f.fcats=[];renderView();}));
   ctrls.appendChild(ctrlSelect('Level',[{v:'SDN',t:'Sub Division level'},{v:'DIV',t:'Division level'}],LEVEL,v=>{LEVEL=v;renderView();}));
   if(def.hasReq){if(!f.rms)f.rms='ALL';ctrls.appendChild(ctrlSelect('Meter Status',[{v:'ALL',t:'All pending'},{v:'F',t:'Faulty meters only'}],f.rms,v=>{f.rms=v;renderView();}));ctrls.appendChild(ctrlSelect('Contract Load',[{v:'ALL',t:'All connections'},{v:'GT10',t:'LTMD & NRGP+EVCS > 10 KW'}],f.rload,v=>{f.rload=v;if(v==='GT10')f.rcats=f.rcats.filter(c=>['LTMD','NRGP+EVCS'].includes(c));renderView();}));ctrls.appendChild(ctrlMulti('Category',r8CatBase(f),f.rcats,sel=>{f.rcats=sel;renderView();},'All categories'));ctrls.appendChild(ctrlMulti('Type of Meter',S.mtTypes,f.rmts,sel=>{f.rmts=sel;renderView();},'All meter types'));}
-  if(def.hasCT){if(!f.ccats)f.ccats=[];if(!f.cmts)f.cmts=[];
-    ctrls.appendChild(ctrlMulti('Category',CATS,f.ccats,sel=>{f.ccats=sel;renderView();},'All categories'));
+  if(def.hasCT){if(!f.ccats)f.ccats=[];if(!f.cmts)f.cmts=[];if(!f.cload)f.cload='ALL';
+    ctrls.appendChild(ctrlSelect('Contract Load',[{v:'ALL',t:'All connections'},{v:'GT10',t:'LTMD & NRGP+EVCS > 10 KW'}],f.cload,v=>{f.cload=v;if(v==='GT10')f.ccats=f.ccats.filter(c=>['LTMD','NRGP+EVCS'].includes(c));renderView();}));
+    ctrls.appendChild(ctrlMulti('Category',ctCatBase(f),f.ccats,sel=>{f.ccats=sel;renderView();},ctGt10(f)?'LTMD + NRGP+EVCS':'All categories'));
     ctrls.appendChild(ctrlMulti('Type of Meter',CT_TYPES,f.cmts,sel=>{f.cmts=sel;renderView();},'CT Operation + 40-200 Amp'));}
   if(def.hasInst){if(!f.icats)f.icats=[];if(!f.imts)f.imts=[];
     ctrls.appendChild(ctrlMulti('Category',CATS,f.icats,sel=>{f.icats=sel;renderView();},'All categories'));
@@ -1295,13 +1302,13 @@ function cthtml(f){
   if(!S.mtLoaded)return h+'<div class="empty">'+R8_NOFILE+'</div>';
   if(S.noLoad)return h+'<div class="empty"><b>CONTRACT_LOAD column is missing in the uploaded Consumer Master.</b><br>Upload a Consumer Master that has the CONTRACT_LOAD column to see this report.</div>';
   const d=buildCT(S.recs,f);
-  h+='<div class="note">Only <b>pending</b> consumers (not present in MI Data) whose meter type is <b>CT Operation</b> or <b>40-200 Amp</b> in the Meter Type file. CT coil ratio by contract load: <b>40 to 60 → 100/5 A</b>, <b>above 60 to 100 → 200/5 A</b>, <b>above 100 to 150 → 300/5 A</b>. Figures are consumers = CT sets; each set needs '+CT_PER_SET+' CT coils.</div>';
-  if(d.below||d.above)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc">Not counted below: <b>${d.below.toLocaleString()}</b> consumer(s) with contract load below 40 and <b>${d.above.toLocaleString()}</b> with contract load above 150 — no CT ratio is set for these loads. They are included in the <b>Pending list</b> download, marked in the CT Coil column.</div>`;
-  if(d.grand===0)return h+'<div class="empty">No pending CT operated / 40-200 Amp consumers in the 40–150 load range for this selection.</div>'+ctCheckHTML(f);
+  h+='<div class="note">Only <b>pending</b> consumers (not present in MI Data) whose meter type is <b>CT Operation</b> or <b>40-200 Amp</b> in the Meter Type file. CT coil ratio by contract load: <b>40 to 60 → 100/5 A</b> (for <b>CT Operation</b> meters also <b>below 40 → 100/5 A</b>), <b>above 60 to 100 → 200/5 A</b>, <b>above 100 to 150 → 300/5 A</b>. Figures are consumers = CT sets; each set needs '+CT_PER_SET+' CT coils.</div>';
+  if(d.below||d.above)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc">Not counted below: <b>${d.below.toLocaleString()}</b> 40-200 Amp consumer(s) with contract load below 40 and <b>${d.above.toLocaleString()}</b> with contract load above 150 — no CT ratio is set for these loads. They are included in the <b>Pending list</b> download, marked in the CT Coil column.</div>`;
+  if(d.grand===0)return h+'<div class="empty">No pending CT operated / 40-200 Amp consumers needing a CT coil for this selection.</div>'+ctCheckHTML(f);
   /* ratio summary */
   h+='<h4 style="margin:4px 0 8px;color:var(--brand-dk);font-size:13px">Summary — CT coils required</h4>';
   h+='<div class="tablescroll" style="max-height:none;margin-bottom:18px"><table class="rpt"><thead><tr><th class="l">CT Coil Ratio</th><th class="l">Contract Load</th>'+d.mts.map(m=>`<th>${m}<br>(sets)</th>`).join('')+'<th>Total Sets</th><th>CT Coils Required<br>(sets × '+CT_PER_SET+')</th></tr></thead><tbody>';
-  const band={'100/5 A':'40 to 60','200/5 A':'above 60 to 100','300/5 A':'above 100 to 150','Total':''};
+  const band={'100/5 A':'40 to 60 (CT Operation: up to 60)','200/5 A':'above 60 to 100','300/5 A':'above 100 to 150','Total':''};
   d.summary.forEach(r=>{h+=`<tr class="${r.ratio==='Total'?'grandtotal':''}"><td class="l">${r.ratio}</td><td class="l">${band[r.ratio]}</td>`+d.mts.map(m=>`<td>${r.sets[m]}</td>`).join('')+`<td>${r.total}</td><td>${r.coils}</td></tr>`;});
   h+='</tbody></table></div>';
   /* sub-division detail */
@@ -1320,13 +1327,13 @@ const CT_BANDS=['No load / 0','Below 40','40 to 60','>60 to 100','>100 to 150','
 function ctBand(l){l=+l||0;if(l<=0)return CT_BANDS[0];if(l<40)return CT_BANDS[1];if(l<=60)return CT_BANDS[2];if(l<=100)return CT_BANDS[3];if(l<=150)return CT_BANDS[4];return CT_BANDS[5];}
 function ctCheck(f){const cs=new Set(ctCats(f)),ms=new Set(ctMts(f)),m=new Map();
   for(const t of ctMts(f)){const o={};CT_BANDS.forEach(b=>o[b]=0);o.T=0;m.set(t,o);}
-  for(const r of S.recs){if(r.replaced||!ms.has(r.mtype)||!cs.has(r.cat)||!(f.div==='ALL'||!f.div||eqDiv(r.div,f.div)))continue;
+  for(const r of S.recs){if(r.replaced||!ms.has(r.mtype)||!cs.has(r.cat)||!ctLoadOk(f,r)||!(f.div==='ALL'||!f.div||eqDiv(r.div,f.div)))continue;
     let o=m.get(r.mtype);if(!o){o={};CT_BANDS.forEach(b=>o[b]=0);o.T=0;m.set(r.mtype,o);}o[ctBand(r.load)]++;o.T++;}
   return [...m.keys()].map(t=>({t,o:m.get(t),used:true}));}
 function ctCheckHTML(f){
   const rows=ctCheck(f);
   let h='<details style="margin-top:18px" open><summary style="cursor:pointer;font-weight:650;color:var(--brand-dk);font-size:13px">Load check — pending CT Operation &amp; 40-200 Amp consumers by contract load</summary>';
-  h+='<div class="note" style="margin-top:8px">Only the 40 to 150 load columns get a CT coil above. Consumers with no load, load below 40 or above 150 are shown here so nothing is missed.</div>';
+  h+='<div class="note" style="margin-top:8px">CT Operation: every load up to 150 gets a CT coil (below 40 → 100/5 A). 40-200 Amp: only 40 to 150. Loads above 150 get no CT coil and are shown here so nothing is missed.</div>';
   h+='<div class="tablescroll" style="max-height:none"><table class="rpt"><thead><tr><th class="l">Meter Type</th>'+CT_BANDS.map(b=>`<th>${b}</th>`).join('')+'<th>Total Pending</th></tr></thead><tbody>';
   const tt={T:0};CT_BANDS.forEach(b=>tt[b]=0);
   rows.forEach(x=>{CT_BANDS.forEach(b=>tt[b]+=x.o[b]);tt.T+=x.o.T;h+=`<tr><td class="l">${x.t}</td>`+CT_BANDS.map(b=>`<td>${x.o[b]}</td>`).join('')+`<td>${x.o.T}</td></tr>`;});
@@ -1478,7 +1485,7 @@ function aoaCT(f){
 function aoaCTSummary(f){
   if(!S.mtLoaded||S.noLoad)return null;
   const d=buildCT(S.recs,f);
-  const band={'100/5 A':'40 to 60','200/5 A':'above 60 to 100','300/5 A':'above 100 to 150','Total':''};
+  const band={'100/5 A':'40 to 60 (CT Operation: up to 60)','200/5 A':'above 60 to 100','300/5 A':'above 100 to 150','Total':''};
   const body=d.summary.map(r=>({cells:[r.ratio,band[r.ratio],...d.mts.map(m=>r.sets[m]),r.total,r.coils],kind:r.ratio==='Total'?'grand':'data'}));
   return {title:CT_TITLE+' — Summary',sub:scopeSubCT(f)+' · each CT set = '+CT_PER_SET+' coils',
     header:[['CT Coil Ratio','Contract Load',...d.mts.map(m=>m+' (sets)'),'Total Sets','CT Coils Required']],body,ncol:d.mts.length+4};
@@ -2229,7 +2236,7 @@ async function exportPendingList(id){
     if((id==='r7'||id==='ct')&&S.mtLoaded&&!cols.includes('Meter Type'))cols=[...cols,'Meter Type'];
     val=(r,c)=>((id==='r8'||id==='r7'||id==='ct')&&c==='Meter Type')?r.mtype:r.raw[c];
   }
-  if(id==='ct'){if(!S.mtLoaded){toast('Load the Meter Type file first');return;}cols=[...cols,'CT Coil'];const v0=val;val=(r,c)=>c==='CT Coil'?ctCoil(r.load):v0(r,c);}
+  if(id==='ct'){if(!S.mtLoaded){toast('Load the Meter Type file first');return;}cols=[...cols,'CT Coil'];const v0=val;val=(r,c)=>c==='CT Coil'?ctCoil(r.load,r.mtype):v0(r,c);}
   const wb=new ExcelJS.Workbook();const ws=wb.addWorksheet(isInst?'Installed List':'Pending List',{
     pageSetup:{orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,paperSize:9,margins:{left:0.3,right:0.3,top:0.5,bottom:0.5,header:0.2,footer:0.2}}
   });
@@ -2241,7 +2248,7 @@ async function exportPendingList(id){
   ws.pageSetup.printTitlesRow='1:1';
   let catTag=(id==='r1'&&F[id]&&F[id].pcats&&F[id].pcats.length)?'_'+F[id].pcats.join('_').replace(/[^\w]+/g,'-'):'';
   if(id==='sd'&&F.sd&&sdName(F.sd))catTag='_'+sdName(F.sd).replace(/[^\w]+/g,'-');
-  if((id==='r7'||id==='ct')&&F[id]){const t=id==='ct'?[...(F[id].ccats||[]),...(F[id].cmts||[])]:[...(F[id].icats||[]),...(F[id].imts||[])];if(t.length)catTag='_'+t.join('_').replace(/[^\w]+/g,'-');}
+  if((id==='r7'||id==='ct')&&F[id]){const t=id==='ct'?[...(ctGt10(F[id])?['GT10KW']:[]),...(F[id].ccats||[]),...(F[id].cmts||[])]:[...(F[id].icats||[]),...(F[id].imts||[])];if(t.length)catTag='_'+t.join('_').replace(/[^\w]+/g,'-');}
   await saveWb(wb,(isInst?'Installed_List_':'Pending_List_')+TABNAME[id].replace(/[^\w]+/g,'_')+catTag+'.xlsx');
   toast(list.length.toLocaleString()+' '+word+' consumers exported');
 }
