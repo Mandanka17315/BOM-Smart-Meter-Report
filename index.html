@@ -583,7 +583,7 @@ const MT_NA='Not Available';
 const MT_ORDER=['1 Ph','3 Ph','40-200 Amp','CT Operation'];
 /* one spelling per meter type, so "40-200 AMP", "40 - 200 Amp" or "ct operation" are not split into separate columns */
 function mtCanon(v){const t=norm(v).replace(/\s+/g,' ');if(!t)return t;const c=t.toLowerCase().replace(/[\s._]+/g,'');
-  if(/^40-?(to)?200(a|amp|amps|ampere)?$/.test(c))return'40-200 Amp';
+  if(/^40[-\/]?(to)?200(a|amp|amps|ampere)?(meter|wholecurrent|wc)?$/.test(c))return'40-200 Amp';
   if(/^(lt)?ct(operat(ed|ion|e)?|op|meter|metering|type)*(meter)?$/.test(c)||/^ctoperat/.test(c))return'CT Operation';
   for(const m of MT_ORDER)if(m.toLowerCase().replace(/\s+/g,'')===c)return m;
   return t;}
@@ -1318,16 +1318,19 @@ function cthtml(f){
    Shows at a glance why a meter type is missing (different spelling, all replaced, or load outside 40–150). */
 const CT_BANDS=['No load / 0','Below 40','40 to 60','>60 to 100','>100 to 150','Above 150'];
 function ctBand(l){l=+l||0;if(l<=0)return CT_BANDS[0];if(l<40)return CT_BANDS[1];if(l<=60)return CT_BANDS[2];if(l<=100)return CT_BANDS[3];if(l<=150)return CT_BANDS[4];return CT_BANDS[5];}
-function ctCheck(f){const cs=new Set(ctCats(f)),m=new Map();
-  for(const r of S.recs){if(r.replaced||!cs.has(r.cat)||!(f.div==='ALL'||!f.div||eqDiv(r.div,f.div)))continue;
+function ctCheck(f){const cs=new Set(ctCats(f)),ms=new Set(ctMts(f)),m=new Map();
+  for(const t of ctMts(f)){const o={};CT_BANDS.forEach(b=>o[b]=0);o.T=0;m.set(t,o);}
+  for(const r of S.recs){if(r.replaced||!ms.has(r.mtype)||!cs.has(r.cat)||!(f.div==='ALL'||!f.div||eqDiv(r.div,f.div)))continue;
     let o=m.get(r.mtype);if(!o){o={};CT_BANDS.forEach(b=>o[b]=0);o.T=0;m.set(r.mtype,o);}o[ctBand(r.load)]++;o.T++;}
-  return mtypeOrder([...m.keys()]).map(t=>({t,o:m.get(t),used:CT_TYPES.includes(t)}));}
+  return [...m.keys()].map(t=>({t,o:m.get(t),used:true}));}
 function ctCheckHTML(f){
   const rows=ctCheck(f);
-  let h='<details style="margin-top:18px" open><summary style="cursor:pointer;font-weight:650;color:var(--brand-dk);font-size:13px">Check — all pending consumers by meter type and contract load (same Division / Category)</summary>';
-  h+='<div class="note" style="margin-top:8px">Only rows marked <b>Counted</b> are used above, and only in the 40–150 load columns. If a CT meter type is missing above, look for it here: it may be spelt differently in the Meter Type file, or its loads may fall outside 40–150.</div>';
-  h+='<div class="tablescroll" style="max-height:none"><table class="rpt"><thead><tr><th class="l">Meter Type (as in file)</th><th>Used in CT tab</th>'+CT_BANDS.map(b=>`<th>${b}</th>`).join('')+'<th>Total Pending</th></tr></thead><tbody>';
-  rows.forEach(x=>{h+=`<tr${x.used?' style="background:#f2faf6"':''}><td class="l">${x.t}</td><td>${x.used?'Counted':'—'}</td>`+CT_BANDS.map(b=>`<td>${x.o[b]}</td>`).join('')+`<td>${x.o.T}</td></tr>`;});
+  let h='<details style="margin-top:18px" open><summary style="cursor:pointer;font-weight:650;color:var(--brand-dk);font-size:13px">Load check — pending CT Operation &amp; 40-200 Amp consumers by contract load</summary>';
+  h+='<div class="note" style="margin-top:8px">Only the 40 to 150 load columns get a CT coil above. Consumers with no load, load below 40 or above 150 are shown here so nothing is missed.</div>';
+  h+='<div class="tablescroll" style="max-height:none"><table class="rpt"><thead><tr><th class="l">Meter Type</th>'+CT_BANDS.map(b=>`<th>${b}</th>`).join('')+'<th>Total Pending</th></tr></thead><tbody>';
+  const tt={T:0};CT_BANDS.forEach(b=>tt[b]=0);
+  rows.forEach(x=>{CT_BANDS.forEach(b=>tt[b]+=x.o[b]);tt.T+=x.o.T;h+=`<tr><td class="l">${x.t}</td>`+CT_BANDS.map(b=>`<td>${x.o[b]}</td>`).join('')+`<td>${x.o.T}</td></tr>`;});
+  if(rows.length>1)h+='<tr class="grandtotal"><td class="l">Total</td>'+CT_BANDS.map(b=>`<td>${tt[b]}</td>`).join('')+`<td>${tt.T}</td></tr>`;
   h+='</tbody></table></div></details>';
   return h;
 }
@@ -2162,9 +2165,11 @@ function repSheets0(id){
     return [{name:lv==='SDN'?'Govt Conn Summary-SDN':'Govt Conn Summary-DIV',rep:aoaGC(lv,f)}];}
   if(id==='ct'){const f=F.ct||{div:'ALL',ccats:[],cmts:[]};const a=aoaCTSummary(f),b=aoaCT(f);if(b&&isDivLevel()){b.title=lvlTxt(b.title);b.header=b.header.map(row=>row.map(lvlTxt));}
     if(!(a&&b))return [];
-    const ck=ctCheck(f);const ckRep={title:'CT Coil Requirement — Check: pending consumers by meter type and contract load',sub:scopeSubCT(f).replace(/ · Meter Type:.*$/,''),
-      header:[['Meter Type','Used in CT tab',...CT_BANDS,'Total Pending']],body:ck.map(x=>({cells:[x.t,x.used?'Counted':'-',...CT_BANDS.map(b=>x.o[b]),x.o.T],kind:'data'})),ncol:CT_BANDS.length+3};
-    return [{name:'CT Coil Summary',rep:a},{name:'CT Coil SDN wise',rep:b},{name:'CT Coil Check',rep:ckRep}];}
+    const ck=ctCheck(f);const ckBody=ck.map(x=>({cells:[x.t,...CT_BANDS.map(b=>x.o[b]),x.o.T],kind:'data'}));
+    if(ck.length>1)ckBody.push({cells:['Total',...CT_BANDS.map(b=>ck.reduce((a,x)=>a+x.o[b],0)),ck.reduce((a,x)=>a+x.o.T,0)],kind:'grand'});
+    const ckRep={title:'CT Coil Requirement — Load check: pending CT Operation & 40-200 Amp consumers by contract load',sub:scopeSubCT(f),
+      header:[['Meter Type',...CT_BANDS,'Total Pending']],body:ckBody,ncol:CT_BANDS.length+2};
+    return [{name:'CT Coil Summary',rep:a},{name:'CT Coil SDN wise',rep:b},{name:'CT Load Check',rep:ckRep}];}
   const rep=reportAOA(id);return rep?[{name:TABNAME[id],rep}]:[];
 }
 async function exportOneXlsx(id){
