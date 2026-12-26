@@ -137,7 +137,7 @@ table.st tbody tr:last-child td{border-bottom:0}
     <div class="cards">
       <div class="card" data-kind="cm">
         <div class="chead"><span class="cic"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg></span><div><h3>Consumer Master</h3><span class="freq">Monthly</span></div></div>
-        <div class="muted">Full consumer list (.xlsx). Replaces the previous month's master.</div>
+        <div class="muted">Full consumer list (.xlsx). Replaces the previous month's master. Include a <b>METER_NO</b> column so consumers can also be matched by meter number.</div>
         <input type="file" accept=".xlsx,.xls,.csv">
         <button class="btn primary go" disabled>Upload Consumer Master</button>
         <div class="log"></div>
@@ -262,6 +262,12 @@ function WORKER(){
   const cell=v=>{if(v==null)return'';if(typeof v==='number')return Number.isInteger(v)?String(v):String(+v.toFixed(6));return String(v).trim();};
   const csv=s=>/[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
 
+  /* meter number key: capitals, letters and digits only, no leading zeros. Entries that are not a real
+     serial (blank, NA, 0000, 99999, fewer than 5 characters, 1.2E+10) give '' and never match. */
+  const meterKey=v=>{let t=String(v==null?'':v).trim().toUpperCase();if(!t||/^\d(\.\d+)?E\+?\d+$/.test(t))return'';
+    t=t.replace(/\.0+$/,'').replace(/[^A-Z0-9]/g,'').replace(/^0+/,'');return t.length<5||!/\d/.test(t)||/^(.)\1*$/.test(t)?'':t;};
+  const METER_HEADS=['meter_no','meter no','meter no.','meterno','meter number','meter_number','meter sr no','meter_sr_no','meter srno','meter_srno','meter serial no','meter_serial_no','meter serial number','meter_serial_number','mtr_no','mtr no','new meter number','new meter no','new_meter_no','smart meter no','smart meter number'];
+
   /* Columns per data file: out = header written to the server file, c = accepted headings */
   const SPEC={
     cm:[{out:'CONSUMER_NO',c:['consumer_no','consumer number','consumer no','consumerno'],req:true},
@@ -271,9 +277,11 @@ function WORKER(){
         {out:'METER_STATUS',c:['meter_status','meter status']},
         {out:'FEEDER_CODE',c:['feeder_code','feeder code']},
         {out:'Village Code',c:['village code','village_code','villagecode']},
-        {out:'CONTRACT_LOAD',c:['contract_load','contract load']}],
+        {out:'CONTRACT_LOAD',c:['contract_load','contract load']},
+        {out:'METER_NO',c:METER_HEADS,meter:true}],
     mi:[{out:'Consumer Number',c:['consumer number','consumer_no','consumer no','consumerno'],req:true},
-        {out:'Survey Date',c:['survey date','survey_date','surveydate','date of survey'],date:true}],
+        {out:'Survey Date',c:['survey date','survey_date','surveydate','date of survey'],date:true},
+        {out:'New Meter Number',c:[...METER_HEADS,'new meter qr code for nsc'],meter:true}],
     mt:[{out:'CONSUMER_NO',c:['consumer_no','consumer number','consumer no','consumerno'],req:true},
         {out:'Meter Type',c:['meter type','meter_type','metertype','type of meter'],req:true}],
     /* Government Connection: columns A..N of the List sheet, in the same order (Check column dropped) */
@@ -327,6 +335,22 @@ function WORKER(){
   };
   const OUTH=['MI Type','Division','Sub Division','Sub Category Code','SR No','Consumer Number','New Meter Number','Survey Date'];
   const colIdx=l=>{let n=0;for(const ch of l.toUpperCase())n=n*26+(ch.charCodeAt(0)-64);return n-1;};
+  /* "Only new rows": MI data on the server + new rows. One entry per consumer (or per meter when the
+     consumer number is blank); keeps the first survey date and every new meter number. */
+  const MI_HEAD='Consumer Number,Survey Date,New Meter Number';
+  function miMerge(){
+    const map=new Map();const st={added:0,dated:0,metered:0};
+    const put=(c,d,m)=>{const k=c||(m?'#'+m:'');if(!k)return;const o=map.get(k);
+      if(!o){map.set(k,{c,d,m:m?[m]:[]});st.added++;return;}
+      if(!o.d&&d){o.d=d;st.dated++;}
+      if(m&&!o.m.includes(m)){o.m.push(m);st.metered++;}};
+    return {map,st,put,
+      load(text){const L=text.split(/\r?\n/);const h=(L[0]||'').split(',').map(x=>x.replace(/"/g,'').trim().toLowerCase());
+        const mi=h.indexOf('new meter number'),di=h.indexOf('survey date');
+        for(let i=1;i<L.length;i++){if(!L[i])continue;const p=L[i].split(',');put(p[0].replace(/^"|"$/g,''),di>=0?p[di]||'':'',mi>=0?p[mi]||'':'');}
+        st.added=st.dated=st.metered=0;return map.size;},
+      lines(){const out=[MI_HEAD];for(const o of map.values()){if(!o.m.length)out.push(csv(o.c)+','+o.d+',');else for(const m of o.m)out.push(csv(o.c)+','+o.d+','+m);}return out;}};
+  }
   /* strict day-first date (no Date.parse fallback, as in the extractor) */
   function strictYMD(v){
     const s=String(v==null?'':v).trim();if(!s)return'';
@@ -410,16 +434,13 @@ function WORKER(){
     say('Preparing MI Data ('+out.length.toLocaleString('en-IN')+' rows) …');
     let lines=[],rows=0,extra={mode:mode==='add'?'add':'replace'};const distinct=new Set();
     if(mode==='add'){
-      const map=new Map();let before=0,added=0,dated=0;
-      if(existing){const t=await gunzipText(existing);const L=t.split(/\r?\n/);
-        for(let i=1;i<L.length;i++){if(!L[i])continue;const p=L[i].split(',');const c=p[0].replace(/^"|"$/g,'');if(!c)continue;const d=p[1]||'';if(!map.has(c)||(!map.get(c)&&d))map.set(c,d);}
-        before=map.size;}
-      for(const r of out){const c=r[5];if(!c)continue;if(!map.has(c)){map.set(c,r[7]);added++;}else if(!map.get(c)&&r[7]){map.set(c,r[7]);dated++;}}
-      lines.push('Consumer Number,Survey Date');for(const [c,d] of map)lines.push(csv(c)+','+d);rows=map.size;
-      Object.assign(extra,{before,added,datesFilled:dated,newFileRows:out.length});
+      const G=miMerge();const before=existing?G.load(await gunzipText(existing)):0;
+      for(const r of out)G.put(r[5],r[7],meterKey(r[6]));
+      lines=G.lines();rows=lines.length-1;
+      Object.assign(extra,{before,added:G.st.added,datesFilled:G.st.dated,metersFilled:G.st.metered,newFileRows:out.length});
     }else{
-      lines.push('Consumer Number,Survey Date');
-      for(const r of out){lines.push(csv(r[5])+','+r[7]);rows++;if(r[5])distinct.add(r[5]);}
+      lines.push(MI_HEAD);
+      for(const r of out){lines.push(csv(r[5])+','+r[7]+','+meterKey(r[6]));rows++;if(r[5])distinct.add(r[5]);}
     }
     say('Compressing …');
     const text=lines.join('\n');lines=null;
@@ -472,28 +493,20 @@ function WORKER(){
       let lines=[],rows=0,blank=0,noDate=0;const distinct=new Set();
       if(kind==='mi'&&mode==='add'){
         /* merge new rows into the MI data already on the server (first survey date wins) */
-        const map=new Map();let before=0;
-        if(existing){
-          const t=await gunzipText(existing);const L=t.split(/\r?\n/);
-          for(let i=1;i<L.length;i++){if(!L[i])continue;const p=L[i].split(',');const c=p[0].replace(/^"|"$/g,'');if(!c)continue;
-            const d=p[1]||'';if(!map.has(c)||(!map.get(c)&&d))map.set(c,d);}
-          before=map.size;
-        }
-        const ci=use[0].i,di=use[1]?use[1].i:-1;let added=0,dated=0;
-        for(const r of body){const c=cell(r[ci]);if(!c){blank++;continue;}const d=di>=0?dateText(r[di]):'';if(!d)noDate++;
-          if(!map.has(c)){map.set(c,d);added++;}else if(!map.get(c)&&d){map.set(c,d);dated++;}}
-        lines.push('Consumer Number,Survey Date');
-        for(const [c,d] of map)lines.push(csv(c)+','+d);
-        rows=map.size;
-        var extra={mode:'add',before,added,datesFilled:dated,newFileRows:body.length};
+        const G=miMerge();const before=existing?G.load(await gunzipText(existing)):0;
+        const at=o=>{const u=use.find(x=>x.f.out===o);return u?u.i:-1;};
+        const ci=use[0].i,di=at('Survey Date'),mi=at('New Meter Number');
+        for(const r of body){const c=cell(r[ci]),m=mi>=0?meterKey(cell(r[mi])):'';if(!c){blank++;if(!m)continue;}const d=di>=0?dateText(r[di]):'';if(!d)noDate++;G.put(c,d,m);}
+        lines=G.lines();rows=lines.length-1;
+        var extra={mode:'add',before,added:G.st.added,datesFilled:G.st.dated,metersFilled:G.st.metered,newFileRows:body.length};
       }else{
         lines.push(use.map(x=>csv(x.f.out)).join(','));
         const ki=Math.max(0,use.findIndex(x=>x.f.key));
         for(const r of body){
-          const vals=use.map(x=>x.f.date?dateText(r[x.i]):cell(r[x.i]));
+          const vals=use.map(x=>x.f.date?dateText(r[x.i]):x.f.meter?meterKey(cell(r[x.i])):cell(r[x.i]));
           if(!vals[ki]){if(vals.every(v=>!v))continue;blank++;}
           else distinct.add(vals[ki]);
-          if(kind==='mi'&&vals[0]&&use[1]&&!vals[1])noDate++;
+          if(kind==='mi'&&vals[0]){const q=use.findIndex(x=>x.f.date);if(q>=0&&!vals[q])noDate++;}
           lines.push(vals.map(csv).join(','));rows++;
         }
         var extra={mode:'replace'};
@@ -575,10 +588,11 @@ async function upload(card){
       if(old.length)await sb.storage.from(BUCKET).remove(old);}catch(_){}
     const secs=((Date.now()-t0)/1000).toFixed(0);
     let msg='✓ Done in '+secs+' s — '+nf(st.rows)+' rows'+(st.distinct?' ('+nf(st.distinct)+' distinct consumers)':'')+' · '+(r.blob.size/1048576).toFixed(1)+' MB on server.';
-    if(st.mode==='add')msg+='\nAdded '+nf(st.added)+' new consumers to '+nf(st.before)+' already on the server'+(st.datesFilled?'; filled '+nf(st.datesFilled)+' missing survey dates':'')+'.';
-    if(st.blank)msg+='\n'+nf(st.blank)+' rows had no consumer number (skipped in reports).';
+    if(st.mode==='add')msg+='\nAdded '+nf(st.added)+' new consumers to '+nf(st.before)+' already on the server'+(st.datesFilled?'; filled '+nf(st.datesFilled)+' missing survey dates':'')+(st.metersFilled?'; filled '+nf(st.metersFilled)+' new meter numbers':'')+'.';
+    if(st.blank)msg+='\n'+nf(st.blank)+' rows had no consumer number (matched by meter number only).';
     if(st.noDate)msg+='\n'+nf(st.noDate)+' rows without a usable survey date (counted as installed, not in date-range reports).';
     if(st.notFound&&st.notFound.length)msg+='\nNot in this file (optional): '+st.notFound.join(', ')+'.';
+    if(kind==='cm')msg+=(st.notFound||[]).includes('METER_NO')?'\n⚠ No meter number column found, so consumers are matched by consumer number only. Add a METER_NO column to also match by meter number.':'\nMeter number column read: '+st.found.METER_NO+'.';
     msg+='\nReports now show this data. Sheet used: '+st.sheet+'.';
     if(r.xlsxBlob){const a=document.createElement('a');a.href=URL.createObjectURL(r.xlsxBlob);a.download='MI Data.xlsx';document.body.appendChild(a);a.click();
       setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},4000);msg+='\nMI Data.xlsx copy downloaded.';}

@@ -589,6 +589,33 @@ function mtCanon(v){const t=norm(v).replace(/\s+/g,' ');if(!t)return t;const c=t
   return t;}
 /* consumer-no key for matching across files (trim + drop leading zeros) */
 function cnKey(v){const t=norm(v);return /^\d+$/.test(t)?t.replace(/^0+(?=\d)/,''):t;}
+/* meter number key: capitals, letters and digits only, no leading zeros. Entries that are not a real
+   serial (blank, NA, 0000, 99999, fewer than 5 characters, 1.2E+10) give '' and never match. */
+const meterKey=v=>{let t=String(v==null?'':v).trim().toUpperCase();if(!t||/^\d(\.\d+)?E\+?\d+$/.test(t))return'';
+  t=t.replace(/\.0+$/,'').replace(/[^A-Z0-9]/g,'').replace(/^0+/,'');return t.length<5||!/\d/.test(t)||/^(.)\1*$/.test(t)?'':t;};
+const METER_HEADS=new Set(['meterno','meternumber','metersrno','meterserialno','meterserialnumber','mtrno','newmeterno','newmeternumber','smartmeterno','smartmeternumber','newmeterqrcodefornsc']);
+  const isMeterHead=h=>METER_HEADS.has(String(h==null?'':h).toLowerCase().replace(/[^a-z0-9]/g,''));
+/* ===== Replaced = consumer number OR meter number found in MI Data =====
+     1) same consumer number, 2) same number once leading zeros are ignored, 3) the consumer's meter number
+     in Consumer Master is a new meter number in MI Data. A meter number that belongs to more than one
+     live consumer (status X / Y left out) in the Consumer Master cannot tell which one was replaced, so it is not used. */
+  function makeMatcher(){
+    const exact=new Map(),byKey=new Map(),byMeter=new Map(),owner=new Map();
+    const first=(m,k,d)=>{const o=m.get(k);if(o===undefined||(!o&&d))m.set(k,d||0);};
+    const A={byCn:0,byZero:0,byMeter:0,dupMeter:0,cmMeters:0,miMeters:0},hitCn=new Set(),dup=new Set(),cnOfMeter=new Map(),samples=[];
+    return {exact,byKey,A,hitCn,samples,
+      mi(cn,d,meter){if(cn){first(exact,cn,d);first(byKey,cnKey(cn),d);}
+        const m=meterKey(meter);if(m){first(byMeter,m,d);if(cn){const l=cnOfMeter.get(m);if(l)l.push(cn);else cnOfMeter.set(m,[cn]);}}A.miMeters=byMeter.size;},
+      /* call once for every master consumer before find() */
+      own(cn,meter){const m=meterKey(meter);if(!m)return;A.cmMeters++;const k=cnKey(cn),o=owner.get(m);if(o===undefined)owner.set(m,k);else if(o!==k)dup.add(m);},
+      find(cn,meter){let d=exact.get(cn);if(d!==undefined){A.byCn++;return d;}
+        d=byKey.get(cnKey(cn));if(d!==undefined){A.byZero++;return d;}
+        const m=meterKey(meter);if(!m)return undefined;d=byMeter.get(m);if(d===undefined)return undefined;
+        if(dup.has(m)){A.dupMeter++;return undefined;}
+        A.byMeter++;const l=cnOfMeter.get(m)||[];l.forEach(c=>hitCn.add(c));
+        if(samples.length<12)samples.push(cn+' — meter '+m+(l.length?' (MI Data consumer no. '+l[0]+')':''));
+        return d;}};
+  }
 function mtypeOrder(list){const set=new Set(list);const out=MT_ORDER.filter(m=>set.has(m));[...set].filter(m=>!MT_ORDER.includes(m)&&m!==MT_NA).sort().forEach(m=>out.push(m));if(set.has(MT_NA))out.push(MT_NA);return out;}
 /* ---- Division from Sub Division ----
    The Consumer Master sheet no longer carries DIVISION_NAME. The division is worked out from
@@ -723,18 +750,20 @@ $('gen').addEventListener('click',async()=>{
     const findCol=(cands)=>{for(const h of miHdr){const hn=norm(h).toLowerCase();for(const c of cands){if(hn===c)return h;}}return null;};
     const cnCol=findCol(['consumer number','consumer_no','consumer no'])||'Consumer Number';
     const sdCol=findCol(['survey date','survey_date','surveydate','date of survey'])||'Survey Date';
-    let noDateCount=0,miBlank=0;
+    const mmCol=miHdr.find(isMeterHead);
+    let noDateCount=0,miBlank=0;const MX=makeMatcher();
     S.miKey=new Set();                       // same numbers, leading zeros ignored
     for(const r of miRows){
-      const cn=norm(r[cnCol]);if(!cn){miBlank++;continue;}
+      const cn=norm(r[cnCol]);const d=parseDate(r[sdCol]);
+      MX.mi(cn,d?d.getTime():0,mmCol?r[mmCol]:'');
+      if(!cn){miBlank++;continue;}
       S.miSet.add(cn);S.miKey.add(cnKey(cn));
-      const d=parseDate(r[sdCol]);
       if(d){ if(!S.miDate.has(cn))S.miDate.set(cn,d); }   // keep first valid date for a consumer
       else noDateCount++;
     }
     S.miNoDate=noDateCount;
     S.miAudit={rows:miRows.length,blank:miBlank,unique:S.miSet.size,uniqueKey:S.miKey.size,
-               cnCol,sdCol,noDate:noDateCount};
+               cnCol,sdCol,mmCol:mmCol||'',noDate:noDateCount};
     /* Meter Type file (optional) */
     S.mtMap=null;S.mtLoaded=false;S.mtTypes=[];
     if(S['_wb_mt']){
@@ -756,16 +785,20 @@ $('gen').addEventListener('click',async()=>{
     S.noLoad=!(cmRows.length&&('CONTRACT_LOAD' in cmRows[0]));
     S.divMissSdn=new Map();
     const recs=[];
+    const cmCn=r=>norm(r['CONSUMER_NO']||r['Consumer Number']||r['CONSUMER NO']);
+    const cmMeter=Object.keys(cmRows[0]||{}).find(isMeterHead);
+    if(cmMeter)for(const r of cmRows){const c=cmCn(r);if(c&&!/^[XY]$/i.test(norm(r['METER_STATUS'])))MX.own(c,r[cmMeter]);}
     for(const r of cmRows){
       const cn=norm(r['CONSUMER_NO']||r['Consumer Number']||r['CONSUMER NO']);if(!cn)continue;
       const _sdn=norm(r['SUBDIV_NAME']),_fd=norm(r['FEEDER_CODE']),_vc=norm(r['Village Code']||r['VILLAGE_CODE']);
       let _div=norm(r['DIVISION_NAME']);
       if(!_div){_div=divisionOf(_sdn,_vc,_fd);r['DIVISION_NAME']=_div;}
+      const md=MX.find(cn,cmMeter?r[cmMeter]:'');
       recs.push({cn,div:_div,sdn:_sdn,
         load:num(r['CONTRACT_LOAD']),tarrif:norm(r['TARRIF']),cat:category(r['TARRIF']),
         ms:norm(r['METER_STATUS']).toUpperCase(),feeder:norm(r['FEEDER_CODE']),
         vcode:norm(r['Village Code']||r['VILLAGE_CODE']),
-        replaced:S.miSet.has(cn),sdate:S.miDate.get(cn)||null,mtype:(S.mtMap?(S.mtMap.get(cnKey(cn))||MT_NA):MT_NA),raw:r});
+        replaced:md!==undefined,sdate:md?new Date(md):null,mtype:(S.mtMap?(S.mtMap.get(cnKey(cn))||MT_NA):MT_NA),raw:r});
     }
     S.recs=recs;
     /* ---- reconciliation: which MI rows found a consumer, and which did not ---- */
@@ -775,15 +808,17 @@ $('gen').addEventListener('click',async()=>{
       let matched=0,byKeyOnly=0,unmatched=0;const samples=[];
       for(const cn of S.miSet){
         if(cmExact.has(cn)){matched++;continue;}
-        if(cmKey.has(cnKey(cn))){byKeyOnly++;if(samples.length<12)samples.push(cn+'  — would match if leading zeros were ignored');continue;}
+        if(cmKey.has(cnKey(cn))){byKeyOnly++;continue;}
+        if(MX.hitCn.has(cn))continue;
         unmatched++;if(samples.length<12)samples.push(cn+'  — no such consumer in Consumer Master');
       }
       const A=S.miAudit||{};
       A.cmTotal=recs.length; A.matched=matched; A.byKeyOnly=byKeyOnly; A.unmatched=unmatched;
       A.duplicateRows=(A.rows||0)-(A.unique||0)-(A.blank||0); A.samples=samples;
       A.markedReplaced=recs.filter(r=>r.replaced).length;
+      Object.assign(A,{how:MX.A,meterSamples:MX.samples,cmMeterCol:cmMeter||''});
       S.miAudit=A;
-      if(byKeyOnly+unmatched>0)console.warn('MI Data check',A);
+      if(unmatched>0)console.warn('MI Data check',A);
     }
     dropExcluded(recs);
     if(S.mtLoaded)S.mtTypes=mtypeOrder(recs.filter(r=>!r.replaced).map(r=>r.mtype));
@@ -1302,7 +1337,7 @@ function cthtml(f){
   if(!S.mtLoaded)return h+'<div class="empty">'+R8_NOFILE+'</div>';
   if(S.noLoad)return h+'<div class="empty"><b>CONTRACT_LOAD column is missing in the uploaded Consumer Master.</b><br>Upload a Consumer Master that has the CONTRACT_LOAD column to see this report.</div>';
   const d=buildCT(S.recs,f);
-  h+='<div class="note">Only <b>pending</b> consumers (not present in MI Data) whose meter type is <b>CT Operation</b> or <b>40-200 Amp</b> in the Meter Type file. CT coil ratio by contract load: <b>0 to 60 → 100/5 A</b>, <b>above 60 to 100 → 200/5 A</b>, <b>above 100 to 150 → 300/5 A</b>. Figures are consumers = CT sets; each set needs '+CT_PER_SET+' CT coils.</div>';
+  h+='<div class="note">Only <b>pending</b> consumers (neither consumer number nor meter number in MI Data) whose meter type is <b>CT Operation</b> or <b>40-200 Amp</b> in the Meter Type file. CT coil ratio by contract load: <b>0 to 60 → 100/5 A</b>, <b>above 60 to 100 → 200/5 A</b>, <b>above 100 to 150 → 300/5 A</b>. Figures are consumers = CT sets; each set needs '+CT_PER_SET+' CT coils.</div>';
   if(d.below||d.above)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc">Not counted below: <b>${d.above.toLocaleString()}</b> consumer(s) with contract load above 150 — no CT ratio is set for these loads. They are included in the <b>Pending list</b> download, marked in the CT Coil column.</div>`;
   if(d.grand===0)return h+'<div class="empty">No pending CT operated / 40-200 Amp consumers needing a CT coil for this selection.</div>'+ctCheckHTML(f);
   /* ratio summary */
@@ -1348,7 +1383,7 @@ function r8html(f){
   if(!S.mtLoaded)return h+'<div class="empty">'+R8_NOFILE+'</div>';
   if(S.noLoad&&r8Gt10(f))return h+'<div class="empty"><b>CONTRACT_LOAD column is missing in the uploaded Consumer Master.</b><br>Upload a Consumer Master that has the CONTRACT_LOAD column to see this report.</div>';
   const d=buildR8(S.recs,f.div,r8Cats(f),r8Mts(f),r8Gt10(f),r8Faulty(f));
-  h+='<div class="note">Pending = consumers in Consumer Master that are <b>not</b> present in MI Data. Meter type is looked up by Consumer No from the Meter Type file. Leave Category / Type of Meter unselected to include all.'+(r8Gt10(f)?' <b>Contract Load option:</b> only LTMD and NRGP+EVCS connections with contract load &gt; 10 KW are counted.':'')+(r8Faulty(f)?' <b>Meter Status option:</b> only consumers with a faulty meter (METER_STATUS = F) are counted.':'')+'</div>';
+  h+='<div class="note">Pending = consumers in Consumer Master whose consumer number and meter number are both <b>not</b> in MI Data. Meter type is looked up by Consumer No from the Meter Type file. Leave Category / Type of Meter unselected to include all.'+(r8Gt10(f)?' <b>Contract Load option:</b> only LTMD and NRGP+EVCS connections with contract load &gt; 10 KW are counted.':'')+(r8Faulty(f)?' <b>Meter Status option:</b> only consumers with a faulty meter (METER_STATUS = F) are counted.':'')+'</div>';
   const na=S.recs.filter(r=>!r.replaced&&r.mtype===MT_NA&&(f.div==='ALL'||eqDiv(r.div,f.div))&&r8Cats(f).includes(r.cat)&&(!r8Gt10(f)||r.load>10)&&(!r8Faulty(f)||r.ms==='F')).length;
   if(na>0)h+=`<div class="note" style="background:#fdf3f0;border-color:#e8c4bc"><b>${na.toLocaleString()}</b> pending consumer(s) in this scope have no meter type in the Meter Type file and are shown under <b>${MT_NA}</b>.</div>`;
   /* Cross-check against the same scope on the other tabs, so a disagreement explains itself. */
@@ -2028,7 +2063,7 @@ function renderGC(p,f){
   const hint=document.createElement('div');hint.className='mobhint';hint.textContent='Tip: swipe the table sideways to see all columns. The first column stays fixed.';p.appendChild(hint);
   const nf=n=>(n||0).toLocaleString('en-IN');
   const scope=f.div==='ALL'?'All Divisions':f.div;
-  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) now present in BOM MI Data are counted as <b>Replaced</b> (both columns set to Replaced): those with Final Remarks <b>Pending</b>, and those under <i>Meter Not On Site, Meter Replaced MI Pending, Connection -Non-Use, Connection Permanent Lock</i> or <i>No Network</i>. All other entries (e.g. Consumer PDC, Non Govt) are kept as written.</div>`;
+  let h=`<div class="note"><b>${nf(G.updated)}</b> consumer(s) now present in BOM MI Data (by consumer number or meter number) are counted as <b>Replaced</b> (both columns set to Replaced): those with Final Remarks <b>Pending</b>, and those under <i>Meter Not On Site, Meter Replaced MI Pending, Connection -Non-Use, Connection Permanent Lock</i> or <i>No Network</i>. All other entries (e.g. Consumer PDC, Non Govt) are kept as written.</div>`;
   h+=f.glvl==='SDN'
     ?gcTableHTML('Government Connection — Sub Division wise Summary',scope,'Name of Sub Division',gcSummary('SDN',f.div))
     :gcTableHTML('Government Connection Summary — Division wise',scope,'Name of Division',gcSummary('DIV',f.div));
@@ -2731,26 +2766,29 @@ function miDataCheck(){
   const A=S.miAudit;
   if(!A){toast(S.prebuilt?'The website build has no MI Data to check — run this in the desktop tool':'Generate reports first');return;}
   const nf=n=>(n||0).toLocaleString('en-IN');
-  const gap=A.byKeyOnly+A.unmatched;
+  const gap=A.unmatched,H=A.how||{};
   let h='<div class="rpt-head"><h3>MI Data check</h3><div class="meta">Why the report total can differ from the MI Data row count</div></div>';
   h+='<div class="tablescroll" style="max-height:none"><table class="rpt"><tbody>';
   const row=(k,v,note)=>{h+=`<tr><td class="l">${k}</td><td style="font-weight:700">${v}</td><td class="l" style="color:var(--ink-soft)">${note||''}</td></tr>`;};
   row('Rows in MI Data',nf(A.rows),'every row of the file');
-  row('&nbsp;&nbsp;blank consumer number',nf(A.blank),'skipped');
+  row('&nbsp;&nbsp;blank consumer number',nf(A.blank),'matched by meter number only');
   row('&nbsp;&nbsp;same consumer listed more than once',nf(A.duplicateRows),'counted once');
   row('Distinct consumers in MI Data',nf(A.unique),'');
-  row('Matched to a consumer',nf(A.matched),'counted as SM Installed');
-  row('Not matched — leading zeros differ',nf(A.byKeyOnly),A.byKeyOnly?'<b style="color:var(--warn)">not counted — fixable</b>':'none');
-  row('Not matched — consumer absent',nf(A.unmatched),A.unmatched?'<b style="color:var(--warn)">not counted</b>':'none');
+  row('Consumers replaced — by consumer number',nf(H.byCn),'same consumer number in MI Data');
+  row('Consumers replaced — leading zeros ignored',nf(H.byZero),'e.g. 02601… and 2601…');
+  row('Consumers replaced — by meter number only',nf(H.byMeter),A.cmMeterCol&&A.mmCol?'consumer number differs, meter number is the same':'<b style="color:var(--warn)">not working yet — '+[A.cmMeterCol?'':'Consumer Master has no meter number column',A.mmCol?'':'MI Data on the server has no new meter number (upload it again)'].filter(Boolean).join('; ')+'</b>');
+  if(H.dupMeter)row('Meter number shared by several consumers','<span style="color:var(--warn)">'+nf(H.dupMeter)+'</span>','not counted — cannot tell which consumer was replaced');
+  row('Not matched — neither number found',nf(A.unmatched),A.unmatched?'<b style="color:var(--warn)">not counted</b>':'none');
   row('Shown in the report as SM Installed',nf(A.markedReplaced),'');
   row('Consumers in Consumer Master',nf(A.cmTotal),'');
-  row('Columns read from MI Data',`${A.cnCol} / ${A.sdCol}`,'if these are the wrong columns, fix the headings');
+  row('Columns read from MI Data',`${A.cnCol} / ${A.sdCol}${A.mmCol?' / '+A.mmCol:''}`,'if these are the wrong columns, fix the headings');
   row('Without a usable survey date',nf(A.noDate),'counted as installed, but cannot appear in date-range reports');
   if(S.divMissSdn&&S.divMissSdn.size)row('Sub divisions with no division found','<span style="color:var(--warn)">'+[...S.divMissSdn].map(([k,v])=>k+' ('+nf(v)+')').join(', ')+'</span>','shown under “'+UNK+'” — tell the developer the correct division');
   h+='</tbody></table></div>';
   h+=`<div class="note" style="margin-top:12px">MI Data lists <b>${nf(A.unique)}</b> distinct consumers; the report shows <b>${nf(A.markedReplaced)}</b> installed. `+
-     (gap? `The difference of <b>${nf(gap)}</b> is explained above — those MI rows match no consumer in this Consumer Master.`
-         : 'The two agree exactly.')+'</div>';
+     (gap?`<b>${nf(gap)}</b> MI Data consumers match no consumer in this Consumer Master, by consumer number or by meter number.`:'Every MI Data consumer was found.')+'</div>';
+  if(A.meterSamples&&A.meterSamples.length)
+    h+='<div class="note"><b>Examples matched by meter number:</b><br>'+A.meterSamples.map(x=>'<code>'+gcEsc(x)+'</code>').join('<br>')+'</div>';
   if(A.samples&&A.samples.length)
     h+='<div class="note" style="background:#fdf3f0;border-color:#e8c4bc"><b>Examples that did not match:</b><br>'+
        A.samples.map(x=>'<code>'+x+'</code>').join('<br>')+'</div>';
@@ -2823,6 +2861,33 @@ function W_main(){
     DCACHE.set(s,v);return v;
   }
   const cnKey=v=>{const t=norm(v);return /^\d+$/.test(t)?t.replace(/^0+(?=\d)/,''):t;};
+  /* meter number key: capitals, letters and digits only, no leading zeros. Entries that are not a real
+     serial (blank, NA, 0000, 99999, fewer than 5 characters, 1.2E+10) give '' and never match. */
+  const meterKey=v=>{let t=String(v==null?'':v).trim().toUpperCase();if(!t||/^\d(\.\d+)?E\+?\d+$/.test(t))return'';
+    t=t.replace(/\.0+$/,'').replace(/[^A-Z0-9]/g,'').replace(/^0+/,'');return t.length<5||!/\d/.test(t)||/^(.)\1*$/.test(t)?'':t;};
+  const METER_HEADS=new Set(['meterno','meternumber','metersrno','meterserialno','meterserialnumber','mtrno','newmeterno','newmeternumber','smartmeterno','smartmeternumber','newmeterqrcodefornsc']);
+  const isMeterHead=h=>METER_HEADS.has(String(h==null?'':h).toLowerCase().replace(/[^a-z0-9]/g,''));
+  /* ===== Replaced = consumer number OR meter number found in MI Data =====
+     1) same consumer number, 2) same number once leading zeros are ignored, 3) the consumer's meter number
+     in Consumer Master is a new meter number in MI Data. A meter number that belongs to more than one
+     live consumer (status X / Y left out) in the Consumer Master cannot tell which one was replaced, so it is not used. */
+  function makeMatcher(){
+    const exact=new Map(),byKey=new Map(),byMeter=new Map(),owner=new Map();
+    const first=(m,k,d)=>{const o=m.get(k);if(o===undefined||(!o&&d))m.set(k,d||0);};
+    const A={byCn:0,byZero:0,byMeter:0,dupMeter:0,cmMeters:0,miMeters:0},hitCn=new Set(),dup=new Set(),cnOfMeter=new Map(),samples=[];
+    return {exact,byKey,A,hitCn,samples,
+      mi(cn,d,meter){if(cn){first(exact,cn,d);first(byKey,cnKey(cn),d);}
+        const m=meterKey(meter);if(m){first(byMeter,m,d);if(cn){const l=cnOfMeter.get(m);if(l)l.push(cn);else cnOfMeter.set(m,[cn]);}}A.miMeters=byMeter.size;},
+      /* call once for every master consumer before find() */
+      own(cn,meter){const m=meterKey(meter);if(!m)return;A.cmMeters++;const k=cnKey(cn),o=owner.get(m);if(o===undefined)owner.set(m,k);else if(o!==k)dup.add(m);},
+      find(cn,meter){let d=exact.get(cn);if(d!==undefined){A.byCn++;return d;}
+        d=byKey.get(cnKey(cn));if(d!==undefined){A.byZero++;return d;}
+        const m=meterKey(meter);if(!m)return undefined;d=byMeter.get(m);if(d===undefined)return undefined;
+        if(dup.has(m)){A.dupMeter++;return undefined;}
+        A.byMeter++;const l=cnOfMeter.get(m)||[];l.forEach(c=>hitCn.add(c));
+        if(samples.length<12)samples.push(cn+' — meter '+m+(l.length?' (MI Data consumer no. '+l[0]+')':''));
+        return d;}};
+  }
   const sdnKey=v=>String(v==null?'':v).toUpperCase().replace(/[^A-Z0-9()]+/g,' ').trim().replace(/\s+/g,' ');
 
   /* CSV -> columns (arrays of text). Far lighter than one object per row. */
@@ -2901,9 +2966,11 @@ function W_main(){
     const miCn=findCol(M,['consumer number','consumer_no','consumer no']);
     const miSd=findCol(M,['survey date','survey_date','surveydate','date of survey']);
     const miDate=new Map();const miKey=new Set();let miBlank=0,noDate=0;
-    if(miCn>=0){const C=M.cols[miCn],D=miSd>=0?M.cols[miSd]:null;
-      for(let i=0;i<M.n;i++){const cn=norm(C[i]);if(!cn){miBlank++;continue;}miKey.add(cnKey(cn));
-        const d=D?dateMs(norm(D[i])):0;
+    const miMm=M.hdr.findIndex(isMeterHead),MX=makeMatcher();
+    if(miCn>=0){const C=M.cols[miCn],D=miSd>=0?M.cols[miSd]:null,Q=miMm>=0?M.cols[miMm]:null;
+      for(let i=0;i<M.n;i++){const cn=norm(C[i]),d=D?dateMs(norm(D[i])):0;
+        MX.mi(cn,d,Q?Q[i]:'');
+        if(!cn){miBlank++;continue;}miKey.add(cnKey(cn));
         if(d){const old=miDate.get(cn);if(!old)miDate.set(cn,d);}
         else{noDate++;if(!miDate.has(cn))miDate.set(cn,0);}
       }}
@@ -2914,41 +2981,19 @@ function W_main(){
       const a=findCol(X,['consumer_no','consumer number','consumer no','consumerno']),b=findCol(X,['meter type','meter_type','metertype','type of meter']);
       if(a>=0&&b>=0){mtMap=new Map();for(let i=0;i<X.n;i++){const k=cnKey(X.cols[a][i]);if(!k)continue;const t=norm(X.cols[b][i]).replace(/\s+/g,' ');if(t)mtMap.set(k,t);else if(!mtMap.has(k))mtMap.set(k,'');}}
       T.mt=null;}
-    /* ---- Government Connection list ----
-       Rule: a consumer found in MI Data whose Final Remarks is "Pending" becomes
-       Replaced in both Final Remarks and Remarks for Not Replaced. Every other entry
-       (Replaced, Not Required to be Replaced, Consumer PDC, …) is left exactly as written. */
-    let gc=null;
-    if(T.gc&&T.gc.n){const X=T.gc;
-      const iCn=findCol(X,['consumer_no','consumer number','consumer no']),iM=findCol(X,['remarks for not replaced']),iN=findCol(X,['final remarks']);
-      if(iCn>=0&&iM>=0&&iN>=0){
-        /* these "Remarks for Not Replaced" entries also become Replaced once the consumer is in MI Data */
-        const GC_MI_M=new Set(['meter not on site','meter replaced, mi pending','connection -non-use','connection permanent lock','no network']);
-        const byKey=new Map();for(const [c,d] of miDate){const k=cnKey(c);if(!byKey.has(k)||(!byKey.get(k)&&d))byKey.set(k,d);}
-        const rows=[],auto=[],sd=[],om=[],on=[];let upd=0,inMi=0;
-        for(let i=0;i<X.n;i++){
-          const row=X.hdr.map((_,k)=>X.cols[k][i]);const cn=norm(row[iCn]);if(!cn)continue;
-          let d=miDate.get(cn);if(d===undefined)d=byKey.get(cnKey(cn));
-          let a=0,m0='',n0='';
-          if(d!==undefined){inMi++;
-            if(norm(row[iN]).toLowerCase()==='pending'||GC_MI_M.has(norm(row[iM]).toLowerCase().replace(/\s+/g,' '))){m0=row[iM];n0=row[iN];row[iM]='Replaced';row[iN]='Replaced';a=1;upd++;}}
-          rows.push(row);auto.push(a);sd.push(d||0);om.push(m0);on.push(n0);
-        }
-        gc={hdr:X.hdr,rows,auto,sdate:sd,origM:om,origN:on,updated:upd,inMi};
-      }else gc={error:'Government Connection file is missing CONSUMER_NO, Remarks for Not Replaced or Final Remarks'};
-      T.gc=null;}
     /* ---- Consumer Master ---- */
     const X=T.cm;const col=c=>findCol(X,c);
     const cC=col(['consumer_no','consumer number','consumer no']),cS=col(['subdiv_name','sub division','subdivision']),cT=col(['tarrif','tariff']),
           cM=col(['meter_status','meter status']),cF=col(['feeder_code','feeder code']),cV=col(['village code','village_code']),
-          cL=col(['contract_load','contract load']),cD=col(['division_name','division']);
+          cL=col(['contract_load','contract load']),cD=col(['division_name','division']),cQ=X.hdr.findIndex(isMeterHead);
     const get=(c,i)=>c>=0?norm(X.cols[c][i]):'';
     const Dc={div:[],sdn:[],tar:[],fdr:[],vcd:[],mt:[],ms:[]},I={};for(const k in Dc)I[k]=new Map();
     const idx=(k,v)=>{let i=I[k].get(v);if(i===undefined){i=Dc[k].length;Dc[k].push(v);I[k].set(v,i);}return i;};
     const n=X.n;const cn=[];const div=new Int32Array(n),sdn=new Int32Array(n),tar=new Int32Array(n),fdr=new Int32Array(n),vcd=new Int32Array(n),mt=new Int32Array(n),ms=new Int32Array(n),
           rep=new Uint8Array(n),sdate=new Float64Array(n),load=new Float64Array(n);
     const sdnCache=new Map();const miss={};const cmKeys=new Set(),cmExact=new Set();
-    let r=0,marked=0;
+    let r=0,marked=0;const meterRep=new Map();
+    if(cQ>=0)for(let i=0;i<n;i++){const c=get(cC,i);if(c&&!/^[XY]$/i.test(get(cM,i)))MX.own(c,X.cols[cQ][i]);}
     for(let i=0;i<n;i++){
       const c=get(cC,i);if(!c)continue;
       const s=get(cS,i),f=get(cF,i),v=get(cV,i);
@@ -2960,22 +3005,46 @@ function W_main(){
       div[r]=idx('div',d);sdn[r]=idx('sdn',s);tar[r]=idx('tar',get(cT,i));fdr[r]=idx('fdr',f);vcd[r]=idx('vcd',v);
       ms[r]=idx('ms',get(cM,i).toUpperCase());
       if(cL>=0){const t=X.cols[cL][i];load[r]=t?(parseFloat(String(t).replace(/,/g,''))||0):0;}
-      const md=miDate.get(c);if(md!==undefined){rep[r]=1;sdate[r]=md;marked++;}
+      const bm=MX.A.byMeter,md=MX.find(c,cQ>=0?X.cols[cQ][i]:'');if(md!==undefined){rep[r]=1;sdate[r]=md;marked++;if(MX.A.byMeter>bm)meterRep.set(cnKey(c),md);}
       mt[r]=idx('mt',mtMap?(mtMap.get(cnKey(c))||mtNA):mtNA);
       r++;
     }
     T.cm=null;
+    /* ---- Government Connection list ----
+       Rule: a consumer found in MI Data (by consumer number or meter number) whose Final Remarks is "Pending" becomes
+       Replaced in both Final Remarks and Remarks for Not Replaced. Every other entry
+       (Replaced, Not Required to be Replaced, Consumer PDC, …) is left exactly as written. */
+    let gc=null;
+    if(T.gc&&T.gc.n){const X=T.gc;
+      const iCn=findCol(X,['consumer_no','consumer number','consumer no']),iM=findCol(X,['remarks for not replaced']),iN=findCol(X,['final remarks']);
+      if(iCn>=0&&iM>=0&&iN>=0){
+        /* these "Remarks for Not Replaced" entries also become Replaced once the consumer is in MI Data */
+        const GC_MI_M=new Set(['meter not on site','meter replaced, mi pending','connection -non-use','connection permanent lock','no network']);
+        const rows=[],auto=[],sd=[],om=[],on=[];let upd=0,inMi=0;
+        for(let i=0;i<X.n;i++){
+          const row=X.hdr.map((_,k)=>X.cols[k][i]);const cn=norm(row[iCn]);if(!cn)continue;
+          let d=miDate.get(cn);if(d===undefined)d=MX.byKey.get(cnKey(cn));if(d===undefined)d=meterRep.get(cnKey(cn));
+          let a=0,m0='',n0='';
+          if(d!==undefined){inMi++;
+            if(norm(row[iN]).toLowerCase()==='pending'||GC_MI_M.has(norm(row[iM]).toLowerCase().replace(/\s+/g,' '))){m0=row[iM];n0=row[iN];row[iM]='Replaced';row[iN]='Replaced';a=1;upd++;}}
+          rows.push(row);auto.push(a);sd.push(d||0);om.push(m0);on.push(n0);
+        }
+        gc={hdr:X.hdr,rows,auto,sdate:sd,origM:om,origN:on,updated:upd,inMi};
+      }else gc={error:'Government Connection file is missing CONSUMER_NO, Remarks for Not Replaced or Final Remarks'};
+      T.gc=null;}
     /* ---- reconciliation (MI Data check) ---- */
     let matched=0,byKeyOnly=0,unmatched=0;const samples=[];
     for(const c of miDate.keys()){
       if(cmExact.has(c)){matched++;continue;}
-      if(cmKeys.has(cnKey(c))){byKeyOnly++;if(samples.length<12)samples.push(c+'  — would match if leading zeros were ignored');continue;}
+      if(cmKeys.has(cnKey(c))){byKeyOnly++;continue;}
+      if(MX.hitCn.has(c))continue;
       unmatched++;if(samples.length<12)samples.push(c+'  — no such consumer in Consumer Master');
     }
     const miDated=[...miDate.values()].filter(Boolean).length;
     const audit={rows:M.n,blank:miBlank,unique:miDate.size,uniqueKey:miKey.size,
       cnCol:miCn>=0?M.hdr[miCn]:'(not found)',sdCol:miSd>=0?M.hdr[miSd]:'(not found)',noDate,
-      cmTotal:r,matched,byKeyOnly,unmatched,duplicateRows:M.n-miDate.size-miBlank,samples,markedReplaced:marked};
+      cmTotal:r,matched,byKeyOnly,unmatched,duplicateRows:M.n-miDate.size-miBlank,samples,markedReplaced:marked,
+      how:MX.A,meterSamples:MX.samples,cmMeterCol:cQ>=0?X.hdr[cQ]:'',mmCol:miMm>=0?M.hdr[miMm]:''};
     const sl=a=>a.slice(0,r);
     const P={n:r,dicts:Dc,cn,div:sl(div),sdn:sl(sdn),tar:sl(tar),fdr:sl(fdr),vcd:sl(vcd),mt:sl(mt),ms:sl(ms),rep:sl(rep),sdate:sl(sdate),load:sl(load),
       mtLoaded:!!mtMap,noLoad:cL<0,miCount:miDate.size,miDateCount:miDated,audit,miss,errs,
